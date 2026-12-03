@@ -148,6 +148,12 @@ export const ReservaDetailsModal = ({
                           <p className="text-sm font-medium">
                             {reserva.hora_inicio} - {reserva.hora_fin} ({reserva.duracion_minutos ? `${reserva.duracion_minutos} min` : `${calcularDuracion()} horas`})
                           </p>
+                          {reserva.id_turno != null && (
+                            <p className="text-xs text-gray-500">
+                              {reserva.turno?.nombre ?? 'Turno'}
+                              {reserva.fin_local ? ` · fin ${reserva.fin_local.replace('T', ' ').slice(0, 16)}` : ''}
+                            </p>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -190,10 +196,43 @@ export const ReservaDetailsModal = ({
                           </div>
                         </>
                       )}
-                      <div className="flex justify-between items-center">
-                        <span className="text-sm text-gray-500">Costo total:</span>
-                        <span className="text-lg font-bold text-blue-700">${(reserva.costo_reserva || reserva.costo_total || 0).toFixed(2)}</span>
-                      </div>
+                      {Number(reserva.costo_adicionales) > 0 && (
+                        <>
+                          <div className="flex justify-between items-center">
+                            <span className="text-sm text-gray-500">Tarifa base:</span>
+                            <span className="text-sm">${Number(reserva.costo_base ?? 0).toFixed(2)}</span>
+                          </div>
+                          {(reserva.adicionales ?? []).map(a => (
+                            <div key={a.codigo} className="flex justify-between items-center">
+                              <span className="text-sm text-gray-500">{a.nombre} x{a.cantidad}:</span>
+                              <span className="text-sm">${Number(a.subtotal).toFixed(2)}</span>
+                            </div>
+                          ))}
+                        </>
+                      )}
+                      {reserva.precio_total != null && Number(reserva.precio_total) > Number(reserva.costo_reserva) ? (
+                        <>
+                          <div className="flex justify-between items-center">
+                            <span className="text-sm text-gray-500">Total del servicio:</span>
+                            <span className="text-sm">${Number(reserva.precio_total).toFixed(2)}</span>
+                          </div>
+                          <div className="flex justify-between items-center">
+                            <span className="text-sm text-gray-500">Seña (cobrada online, no reembolsable):</span>
+                            <span className="text-lg font-bold text-blue-700">${Number(reserva.costo_reserva || 0).toFixed(2)}</span>
+                          </div>
+                          <div className="flex justify-between items-center">
+                            <span className="text-sm text-gray-500">Saldo a abonar en el predio:</span>
+                            <span className="text-sm font-semibold">
+                              ${(Number(reserva.precio_total) - Number(reserva.costo_reserva || 0)).toFixed(2)}
+                            </span>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="flex justify-between items-center">
+                          <span className="text-sm text-gray-500">Costo total:</span>
+                          <span className="text-lg font-bold text-blue-700">${(reserva.costo_reserva || reserva.costo_total || 0).toFixed(2)}</span>
+                        </div>
+                      )}
                     </div>
                   </div>
 

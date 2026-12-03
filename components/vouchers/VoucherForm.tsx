@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { MagnifyingGlassIcon } from '@heroicons/react/24/outline';
+import CampoBusqueda, { CLASE_CAMPO } from '@/components/ui/CampoBusqueda';
 import type { Cliente } from '@/types';
 import type { VoucherInput } from '@/types/promociones';
 import { buscarClientes } from '@/app/api/clientes/actions';
@@ -58,7 +58,7 @@ export default function VoucherForm({ onSubmit, onCancel, isSubmitting }: Vouche
     }
   };
 
-  const campo = 'w-full border border-gray-300 rounded px-3 py-2';
+  const campo = CLASE_CAMPO;
 
   return (
     <form onSubmit={handleSubmit} className="bg-white rounded-lg shadow p-6 space-y-5">
@@ -83,28 +83,13 @@ export default function VoucherForm({ onSubmit, onCancel, isSubmitting }: Vouche
           </div>
         ) : (
           <>
-            <div className="flex gap-2">
-              <input
-                className={campo}
-                placeholder="Nombre, apellido, teléfono o matrícula"
-                value={termino}
-                onChange={(e) => setTermino(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    buscar();
-                  }
-                }}
-              />
-              <button
-                type="button"
-                onClick={buscar}
-                disabled={buscando}
-                className="px-3 py-2 bg-gray-100 border border-gray-300 rounded hover:bg-gray-200 disabled:opacity-50"
-              >
-                <MagnifyingGlassIcon className="h-5 w-5" />
-              </button>
-            </div>
+            <CampoBusqueda
+              value={termino}
+              onChange={setTermino}
+              onBuscar={buscar}
+              buscando={buscando}
+              placeholder="Buscar cliente por matrícula, nombre, apellido o teléfono..."
+            />
 
             {resultados.length > 0 && (
               <ul className="mt-2 border border-gray-200 rounded divide-y max-h-56 overflow-y-auto">

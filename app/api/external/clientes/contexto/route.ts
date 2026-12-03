@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { normalizarContextoTurno } from "@/lib/externo/turnos";
 
 /* ============================================================
    CONFIGURACIÓN SUPABASE
@@ -65,6 +66,12 @@ interface UserContextBody {
   accion_pendiente?: string | null;
 
   codigo_voucher?: string | null;
+
+  // Reservas por turno (Salón Grande, Salón Chico, Quinchos).
+  categoria?: string | null;
+  turno?: string | null;
+  // null = todavía no se preguntó; [] = el cliente no quiere adicionales.
+  adicionales?: { codigo: string; cantidad: number | string }[] | null;
 }
 
 /* ============================================================
@@ -147,6 +154,9 @@ export async function GET(request: NextRequest) {
     id_reserva,
     accion_pendiente,
     codigo_voucher,
+    categoria,
+    turno,
+    adicionales,
     updated_at
     `
     )
@@ -261,6 +271,22 @@ export async function POST(request: NextRequest) {
 
   
     /* ========================================================
+       RESERVAS POR TURNO: categoría, turno y adicionales
+    ======================================================== */
+
+    const contextoTurno = normalizarContextoTurno(body);
+
+    if (!contextoTurno.ok) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: contextoTurno.error,
+        },
+        { status: 400 }
+      );
+    }
+
+    /* ========================================================
        UPSERT
     ======================================================== */
 
@@ -281,6 +307,10 @@ export async function POST(request: NextRequest) {
           accion_pendiente,
 
           codigo_voucher,
+
+          categoria: contextoTurno.categoria,
+          turno: contextoTurno.turno,
+          adicionales: contextoTurno.adicionales,
 
           updated_at: new Date().toISOString(),
         },

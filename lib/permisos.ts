@@ -34,7 +34,10 @@ export type Permiso =
   | 'descuentos.editar'
   | 'vouchers.ver'
   | 'vouchers.crear'
-  | 'vouchers.editar';
+  | 'vouchers.editar'
+
+  | 'catalogo.ver'
+  | 'catalogo.editar';
 
 const PERMISOS_ADMIN: readonly Permiso[] = [
   'dashboard.ver',
@@ -78,6 +81,10 @@ const PERMISOS_ADMIN: readonly Permiso[] = [
   'vouchers.ver',
   'vouchers.crear',
   'vouchers.editar',
+
+  // Turnos, tarifas por categoría y adicionales (salones y quinchos).
+  'catalogo.ver',
+  'catalogo.editar',
 ];
 
 const PERMISOS_GERENCIA: readonly Permiso[] = [

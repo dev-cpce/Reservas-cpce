@@ -9,6 +9,8 @@ import {
   horaAMinutos,
   puntoRelativoA
 } from '@/lib/recursoDisponibilidad';
+import { validarApiKeyN8n } from '@/lib/auth/apiKeyN8n';
+import { consultarDisponibilidadTurnosExterna } from '@/lib/externo/turnos';
 
 function getSupabaseClient() {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -22,8 +24,7 @@ function getSupabaseClient() {
 }
 
 function validateApiKey(request: NextRequest): boolean {
-  const apiKey = request.headers.get('x-api-key');
-  return apiKey === process.env.N8N_API_KEY;
+  return validarApiKeyN8n(request);
 }
 
 type HorarioOcupado = {
@@ -796,6 +797,25 @@ export async function GET(
       request.url
     );
 
+    // Salón Grande / Salón Chico / Quinchos: disponibilidad por turno (solo lectura).
+    // La calcula la función SQL consultar_disponibilidad_turnos; Pádel no cambia.
+    const categoriaParam = searchParams.get('categoria');
+
+    if (categoriaParam) {
+      const resultadoTurnos = await consultarDisponibilidadTurnosExterna(
+        getSupabaseClient(),
+        {
+          categoria: categoriaParam,
+          fecha: searchParams.get('fecha') || obtenerFechaHoraArgentina().fecha,
+          chatId: searchParams.get('chat_id'),
+        }
+      );
+
+      return NextResponse.json<ApiResponse>(resultadoTurnos.body, {
+        status: resultadoTurnos.status,
+      });
+    }
+
     const fecha =
       searchParams.get(
         'fecha'
@@ -981,6 +1001,26 @@ export async function POST(
 
     const body =
       await request.json();
+
+    if (
+      body &&
+      body.categoria !== undefined &&
+      body.categoria !== null &&
+      body.categoria !== ''
+    ) {
+      const resultadoTurnos = await consultarDisponibilidadTurnosExterna(
+        getSupabaseClient(),
+        {
+          categoria: body.categoria,
+          fecha: body.fecha || obtenerFechaHoraArgentina().fecha,
+          chatId: body.chat_id,
+        }
+      );
+
+      return NextResponse.json<ApiResponse>(resultadoTurnos.body, {
+        status: resultadoTurnos.status,
+      });
+    }
 
     const fecha =
       body.fecha ||

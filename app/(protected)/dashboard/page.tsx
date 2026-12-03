@@ -16,7 +16,22 @@ import CourtOccupancyChart from '@/components/charts/CourtOccupancyChart';
 import HourlyUsageChart from '@/components/charts/HourlyUsageChart';
 import WeeklyBookingsChart from '@/components/charts/WeeklyBookingsChart';
 
-import type { DashboardStats, ReservaPorHorario, ReservaPorDia, RecursoHorarioDisponible, DiaDisponibilidadRecurso } from '@/types/dashboard';
+import type { DashboardStats, ReservaPorHorario, ReservaPorDia, RecursoHorarioDisponible, DiaDisponibilidadRecurso, TurnoEstadoDashboard } from '@/types/dashboard';
+
+const rangoTurno = (t: TurnoEstadoDashboard) =>
+  `${t.hora_inicio} - ${t.hora_fin}`;
+
+const claseTurno = (estado: TurnoEstadoDashboard['estado']) =>
+  estado === 'OCUPADO'
+    ? 'bg-red-100 text-red-700 border-red-200'
+    : estado === 'DISPONIBLE'
+      ? 'bg-green-100 text-green-800 border-green-200'
+      : estado === 'NO_DISPONIBLE'
+        ? 'bg-red-50 text-gray-500 border-red-100'
+        : 'bg-gray-100 text-gray-500 border-gray-200';
+
+const etiquetaTurno = (estado: TurnoEstadoDashboard['estado']) =>
+  estado === 'OCUPADO' ? 'Ocupado' : estado === 'DISPONIBLE' ? 'Disponible' : estado === 'PASADO' ? 'Ya comenzó' : '';
 
 const formatearEstadoRecurso = (estado: string) => {
   switch (estado) {
@@ -199,7 +214,9 @@ export default function DashboardPage() {
                   ? 'border-orange-300 bg-orange-50 hover:bg-orange-100' 
                   : recurso.horariosDisponibles.length > 0 
                     ? 'border-green-300 bg-green-50 hover:bg-green-100' 
-                    : 'border-red-300 bg-red-50 hover:bg-red-100'
+                    : recurso.porTurno && recurso.horariosOcupados.length === 0
+                      ? 'border-gray-300 bg-gray-50 hover:bg-gray-100'
+                      : 'border-red-300 bg-red-50 hover:bg-red-100'
               }`}
               title="Click para ver reservas de los próximos 7 días"
             >
@@ -225,12 +242,16 @@ export default function DashboardPage() {
                 {recurso.capacidad != null && (
                   <div><span className="font-medium">Capacidad:</span> {recurso.capacidad}</div>
                 )}
-                <div>
-                  <span className="font-medium">Horario:</span>{' '}
-                  {recurso.horaApertura && recurso.horaCierre
-                    ? `${recurso.horaApertura.substring(0, 5)} - ${recurso.horaCierre.substring(0, 5)}`
-                    : 'Sin horario configurado para hoy'}
-                </div>
+                {recurso.porTurno ? (
+                  <div><span className="font-medium">Modalidad:</span> Por turno</div>
+                ) : (
+                  <div>
+                    <span className="font-medium">Horario:</span>{' '}
+                    {recurso.horaApertura && recurso.horaCierre
+                      ? `${recurso.horaApertura.substring(0, 5)} - ${recurso.horaCierre.substring(0, 5)}`
+                      : 'Sin horario configurado para hoy'}
+                  </div>
+                )}
               </div>
               
               {recurso.enMantenimiento ? (
@@ -239,6 +260,25 @@ export default function DashboardPage() {
                   <div className="text-3xl mb-2">🔧</div>
                   <div className="text-sm font-medium text-orange-700 mb-1">Recurso no disponible</div>
                   <div className="text-xs text-orange-600">No disponible para reservas hoy</div>
+                </div>
+              ) : recurso.porTurno ? (
+                <div className="mb-4 space-y-2">
+                  {(recurso.turnos ?? []).map(turno => (
+                    <div
+                      key={turno.id_turno}
+                      className={`flex items-center justify-between px-3 py-2 rounded-md border text-sm ${claseTurno(turno.estado)}`}
+                      title={turno.motivo ? `Motivo: ${turno.motivo}` : etiquetaTurno(turno.estado)}
+                    >
+                      <div>
+                        <div className="font-medium">{turno.nombre}</div>
+                        <div className="text-xs opacity-80">{rangoTurno(turno)}</div>
+                      </div>
+                      <span className="text-xs font-semibold">{etiquetaTurno(turno.estado)}</span>
+                    </div>
+                  ))}
+                  {(recurso.turnos ?? []).length === 0 && (
+                    <div className="text-xs text-gray-500 italic py-1">No hay turnos activos en el catálogo</div>
+                  )}
                 </div>
               ) : !recurso.horaApertura ? (
                 <div className="text-center py-6">
@@ -393,15 +433,42 @@ export default function DashboardPage() {
                           {esHoy && <span className="ml-2 text-xs bg-blue-100 text-blue-800 px-2 py-1 rounded-full">HOY</span>}
                         </h3>
                         <div className="text-sm text-gray-600">
-                          {dia.horaApertura && dia.horaCierre
-                            ? `${dia.horaApertura.substring(0, 5)} - ${dia.horaCierre.substring(0, 5)} • `
-                            : ''}
-                          {dia.horariosDisponibles.length} libres • {dia.horariosOcupados.length} ocupados
+                          {dia.turnos ? (
+                            <>
+                              {dia.turnos.filter(t => t.estado === 'DISPONIBLE').length} libres • {dia.turnos.filter(t => t.estado === 'OCUPADO').length} ocupados
+                            </>
+                          ) : (
+                            <>
+                              {dia.horaApertura && dia.horaCierre
+                                ? `${dia.horaApertura.substring(0, 5)} - ${dia.horaCierre.substring(0, 5)} • `
+                                : ''}
+                              {dia.horariosDisponibles.length} libres • {dia.horariosOcupados.length} ocupados
+                            </>
+                          )}
                         </div>
                       </div>
 
-                      {/* Grid de horarios */}
-                      {slotsDelDia.length > 0 ? (
+                      {/* Salones y quinchos: turnos del catálogo */}
+                      {dia.turnos ? (
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                          {dia.turnos.map(turno => (
+                            <div
+                              key={turno.id_turno}
+                              className={`flex items-center justify-between px-3 py-2 rounded-md border text-sm ${claseTurno(turno.estado)}`}
+                              title={turno.motivo ? `Motivo: ${turno.motivo}` : etiquetaTurno(turno.estado)}
+                            >
+                              <div>
+                                <div className="font-medium">{turno.nombre}</div>
+                                <div className="text-xs opacity-80">{rangoTurno(turno)}</div>
+                              </div>
+                              <span className="text-xs font-semibold">{etiquetaTurno(turno.estado)}</span>
+                            </div>
+                          ))}
+                          {dia.turnos.length === 0 && (
+                            <div className="text-xs text-gray-500 italic py-2">No hay turnos activos en el catálogo</div>
+                          )}
+                        </div>
+                      ) : slotsDelDia.length > 0 ? (
                         <div className="grid grid-cols-6 md:grid-cols-8 lg:grid-cols-12 gap-1">
                           {slotsDelDia.map((horarioStr) => {
                             const estaDisponible = dia.horariosDisponibles.includes(horarioStr);

@@ -37,6 +37,31 @@ export async function obtenerRecursos() {
 /**
  * Obtiene un recurso por su ID.
  */
+export async function obtenerCategoriasRecurso() {
+  const permitido = await tienePermisoUsuario('recursos.ver');
+
+  if (!permitido) {
+    throw new Error(
+      'No tenés permisos para ver los recursos.'
+    );
+  }
+
+  const supabase = createServerComponentClient({ cookies });
+
+  const { data, error } = await supabase
+    .from('recurso_categoria')
+    .select('id_categoria, codigo, nombre')
+    .order('id_categoria', { ascending: true });
+
+  if (error) {
+    throw new Error(
+      'No se pudieron cargar las categorías'
+    );
+  }
+
+  return (data || []) as { id_categoria: number; codigo: string; nombre: string }[];
+}
+
 export async function obtenerRecursoPorId(id: number) {
   const permitido = await tienePermisoUsuario('recursos.ver');
 
@@ -121,6 +146,29 @@ export async function actualizarRecurso(
   }
 
   const supabase = createServerComponentClient({ cookies });
+
+  // Una unidad con reservas no puede cambiar de categoría: alteraría las reglas
+  // (turnos, exclusividad diaria, tarifas) con las que fueron creadas.
+  if (recurso.id_categoria !== undefined) {
+    const { data: actual } = await supabase
+      .from('recurso')
+      .select('id_categoria')
+      .eq('id_recurso', id)
+      .maybeSingle();
+
+    if (actual && (actual.id_categoria ?? null) !== (recurso.id_categoria ?? null)) {
+      const { count } = await supabase
+        .from('reserva')
+        .select('id_reserva', { count: 'exact', head: true })
+        .eq('id_recurso', id);
+
+      if ((count ?? 0) > 0) {
+        throw new Error(
+          'No se puede cambiar la categoría de un recurso que ya tiene reservas.'
+        );
+      }
+    }
+  }
 
   const { data, error } = await supabase
     .from('recurso')

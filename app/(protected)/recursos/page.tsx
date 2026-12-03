@@ -12,7 +12,8 @@ import {
     crearRecurso,
     actualizarRecurso,
     eliminarRecurso,
-    cambiarEstadoRecurso
+    cambiarEstadoRecurso,
+    obtenerCategoriasRecurso
 } from '@/app/api/recursos/actions';
 
 import {
@@ -21,6 +22,7 @@ import {
 
 export default function RecursosPage() {
     const [recursos, setRecursos] = useState<Recurso[]>([]);
+    const [categorias, setCategorias] = useState<{ id_categoria: number; codigo: string; nombre: string }[]>([]);
     const [recursoEditando, setRecursoEditando] = useState<Recurso | undefined>(undefined);
     const [mostrarFormulario, setMostrarFormulario] = useState(false);
     const [isLoading, setIsLoading] = useState(false);
@@ -51,6 +53,7 @@ export default function RecursosPage() {
         try {
             const data = await obtenerRecursos();
             setRecursos(data);
+            setCategorias(await obtenerCategoriasRecurso().catch(() => []));
         } catch {
             setErrorMessage(
                 'Error al cargar los recursos. Intenta nuevamente.'
@@ -128,13 +131,14 @@ export default function RecursosPage() {
 
             setRecursoEditando(undefined);
             setMostrarFormulario(false);
-        } catch {
-            setErrorMessage(
-                'Error al actualizar el recurso. Intenta nuevamente.'
-            );
-            notifications.error(
-                'Error al actualizar el recurso'
-            );
+        } catch (error) {
+            // Se muestra el motivo real cuando es una regla de negocio (p. ej. categoría con reservas).
+            const motivo =
+                error instanceof Error && error.message.startsWith('No se puede')
+                    ? error.message
+                    : 'Error al actualizar el recurso. Intenta nuevamente.';
+            setErrorMessage(motivo);
+            notifications.error(motivo);
         } finally {
             setIsLoading(false);
         }
@@ -264,6 +268,7 @@ export default function RecursosPage() {
             {mostrarFormulario ? (
                 <RecursoForm
                     recurso={recursoEditando}
+                    categorias={categorias}
                     onSubmit={handleSubmitFormulario}
                     isSubmitting={isLoading}
                     onCancel={handleCerrarFormulario}
@@ -272,6 +277,7 @@ export default function RecursosPage() {
                 !isLoading && (
                     <RecursosList
                         recursos={recursos}
+                        categorias={categorias}
                         onEdit={handleEditarRecurso}
                         onDelete={handleEliminarRecurso}
                         onChangeStatus={handleCambiarEstado}

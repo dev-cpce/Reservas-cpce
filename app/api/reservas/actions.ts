@@ -6,6 +6,16 @@ import { cookies } from 'next/headers';
 import { revalidatePath } from 'next/cache';
 
 import { Recurso, NuevaReservaRecursoInput, PrecioReserva, OpcionesCancelacionReserva } from '@/types';
+import type {
+  AdicionalSolicitado,
+  CategoriaTurno,
+  DisponibilidadTurnos,
+  NuevaReservaTurnoInput,
+  PrecioTurno,
+  ReservaTurnoCreada,
+  ResultadoTurno,
+  TurnoCatalogo,
+} from '@/types/turnos';
 import {
   DURACIONES_VALIDAS_MINUTOS,
   esDuracionValida,
@@ -18,6 +28,7 @@ import {
   horaAMinutos,
   puntoRelativoA
 } from '@/lib/recursoDisponibilidad';
+import type { TurnoEstadoDashboard } from '@/types/dashboard';
 import { tienePermisoUsuario } from '@/lib/auth/tienePermisoUsuario';
 import { obtenerPerfil } from '@/lib/auth/obtenerPerfil';
 import { logSystemEvent } from '@/lib/logger';
@@ -70,6 +81,28 @@ async function cargarRelacionesReservas(
   }
 
   return { clientes, recursos };
+}
+
+// true si la unidad pertenece a una categoría que se reserva por turno (salón / quincho).
+async function recursoSeReservaPorTurno(
+  supabase: ReturnType<typeof createServerComponentClient>,
+  idRecurso: number
+): Promise<boolean> {
+  const { data: recurso } = await supabase
+    .from('recurso')
+    .select('id_categoria')
+    .eq('id_recurso', idRecurso)
+    .maybeSingle();
+
+  if (!recurso?.id_categoria) return false;
+
+  const { data: categoria } = await supabase
+    .from('recurso_categoria')
+    .select('modo_reserva')
+    .eq('id_categoria', recurso.id_categoria)
+    .maybeSingle();
+
+  return categoria?.modo_reserva === 'TURNO';
 }
 
 const verificarConectividad = async (supabase: ReturnType<typeof createServerComponentClient>) => {
@@ -139,11 +172,41 @@ export async function obtenerReservas() {
       (pagos ?? []).forEach(p => idsConPago.add(p.id_reserva));
     }
 
+    // Turno y adicionales de las reservas por turno (salones y quinchos).
+    const turnos = new Map<number, { id_turno: number; nombre: string }>();
+    const adicionalesPorReserva = new Map<number, { codigo: string; nombre: string; cantidad: number; subtotal: number }[]>();
+    const idsConTurno = filas.filter(r => r.id_turno != null).map(r => r.id_reserva);
+
+    if (idsConTurno.length > 0) {
+      const { data: turnosData } = await supabase.from('turno_catalogo').select('id_turno, nombre');
+      (turnosData ?? []).forEach(t => turnos.set(t.id_turno, t));
+
+      const { data: adicionalesData } = await supabase
+        .from('reserva_adicional')
+        .select('id_reserva, cantidad, subtotal, adicional(codigo, nombre)')
+        .in('id_reserva', idsConTurno);
+
+      (adicionalesData ?? []).forEach(fila => {
+        const adicional = (Array.isArray(fila.adicional) ? fila.adicional[0] : fila.adicional) as
+          { codigo: string; nombre: string } | null;
+        const lista = adicionalesPorReserva.get(fila.id_reserva) ?? [];
+        lista.push({
+          codigo: adicional?.codigo ?? '',
+          nombre: adicional?.nombre ?? 'Adicional',
+          cantidad: fila.cantidad,
+          subtotal: Number(fila.subtotal),
+        });
+        adicionalesPorReserva.set(fila.id_reserva, lista);
+      });
+    }
+
     return filas.map(reserva => ({
       ...reserva,
       tiene_pago_aprobado: idsConPago.has(reserva.id_reserva),
       cliente: clientes.get(reserva.id_cliente) || null,
-      recurso: recursos.get(reserva.id_recurso) || null
+      recurso: recursos.get(reserva.id_recurso) || null,
+      turno: reserva.id_turno != null ? turnos.get(reserva.id_turno) ?? null : null,
+      adicionales: adicionalesPorReserva.get(reserva.id_reserva) ?? []
     }));
     
   } catch (error) {
@@ -696,6 +759,23 @@ export async function obtenerRecursosDisponibles(): Promise<Recurso[]> {
   }
 }
 
+// Recursos que se reservan por hora de inicio + duración (Pádel): excluye las unidades de
+// categorías por turno (salones y quinchos). Lo usan el formulario de Pádel y los descuentos,
+// que no aplican a salones ni quinchos.
+export async function obtenerRecursosPorDuracion(): Promise<Recurso[]> {
+  const supabase = createServerComponentClient({ cookies });
+  const recursos = await obtenerRecursosDisponibles();
+
+  const { data: categorias } = await supabase
+    .from('recurso_categoria')
+    .select('id_categoria')
+    .eq('modo_reserva', 'TURNO');
+
+  const idsTurno = new Set((categorias ?? []).map(c => c.id_categoria));
+
+  return recursos.filter(r => r.id_categoria == null || !idsTurno.has(r.id_categoria));
+}
+
 // Reservas que hoy bloquean el recurso (confirmadas, o pendientes con pago aún vigente).
 export async function obtenerReservasPorFechaYRecurso(fecha: string, idRecurso: number) {
   try {
@@ -947,6 +1027,10 @@ export async function crearReservaRecurso(datos: NuevaReservaRecursoInput) {
       );
     }
 
+    if (await recursoSeReservaPorTurno(supabase, datos.id_recurso)) {
+      throw new Error('Los salones y quinchos se reservan por turno: usá "Nueva reserva de salón o quincho".');
+    }
+
     const horaFin = calcularHoraFinPorDuracion(
       datos.hora_inicio,
       datos.duracion_minutos
@@ -1066,12 +1150,18 @@ export async function actualizarReservaRecurso(
 
   const { data: reservaActual, error: errorActual } = await supabase
     .from('reserva')
-    .select('estado_reserva, id_voucher, costo_reserva')
+    .select('estado_reserva, id_voucher, costo_reserva, id_turno')
     .eq('id_reserva', id)
     .maybeSingle();
 
   if (errorActual || !reservaActual) {
     throw new Error('La reserva no existe.');
+  }
+
+  // Salones y quinchos se reservan por turno: este flujo recalcularía horario (90/120 min)
+  // y precio con reglas de Pádel. Para cambiarlas hay que cancelar y crear una nueva.
+  if (reservaActual.id_turno != null || await recursoSeReservaPorTurno(supabase, datos.id_recurso)) {
+    throw new Error('Las reservas de salones y quinchos no se editan: cancelá la reserva y creá una nueva.');
   }
 
   const tieneVoucher = reservaActual.id_voucher != null;
@@ -1409,6 +1499,85 @@ export async function obtenerEstadisticasDashboardRecursos() {
   }
 }
 
+// Estado de cada turno del catálogo para una unidad en una fecha, usando la misma función SQL
+// que valida las reservas (turno_unidad_conflicto): reserva diaria, solapamiento y bloqueos.
+async function calcularEstadoTurnosUnidad(
+  supabase: ReturnType<typeof createServerComponentClient>,
+  idRecurso: number,
+  fecha: string,
+  turnos: TurnoCatalogo[],
+  ahoraBA: Date
+): Promise<TurnoEstadoDashboard[]> {
+  const minutosAhora = ahoraBA.getHours() * 60 + ahoraBA.getMinutes();
+  const hoy = obtenerFechaLocal(ahoraBA);
+
+  // Turno(s) con reserva vigente ese día: solo ellos se muestran como OCUPADO.
+  const { data: reservasDia } = await supabase
+    .from('reserva')
+    .select('id_turno, estado_reserva, fecha_expiracion_pago')
+    .eq('id_recurso', idRecurso)
+    .eq('fecha_reserva', fecha)
+    .neq('estado_reserva', 'cancelada');
+  const turnosReservados = new Set(
+    (reservasDia ?? [])
+      .filter(r => reservaBloqueaRecurso(r, new Date()))
+      .map(r => r.id_turno)
+  );
+
+  return Promise.all(
+    turnos.map(async (t): Promise<TurnoEstadoDashboard> => {
+      const base = {
+        id_turno: t.id_turno,
+        nombre: t.nombre,
+        hora_inicio: t.hora_inicio,
+        hora_fin: t.hora_fin,
+        fin_dia_siguiente: t.fin_dia_siguiente,
+      };
+
+      const inicioMin = horaAMinutos(t.hora_inicio);
+      const yaComenzo = fecha < hoy || (fecha === hoy && inicioMin <= minutosAhora);
+
+      const inicio = `${fecha}T${t.hora_inicio}:00`;
+      const [y, m, d] = fecha.split('-').map(Number);
+      const finFecha = new Date(Date.UTC(y, m - 1, d + (t.fin_dia_siguiente ? 1 : 0)));
+      const fin = `${finFecha.toISOString().slice(0, 10)}T${t.hora_fin}:00`;
+
+      const { data: conflicto, error } = await supabase.rpc('turno_unidad_conflicto', {
+        p_id_recurso: idRecurso,
+        p_fecha: fecha,
+        p_inicio: inicio,
+        p_fin: fin,
+      });
+
+      if (!error && conflicto) {
+        // La unidad ya tiene una reserva ese día, pero en otro turno: este turno no
+        // se puede reservar, aunque no es el que está ocupado.
+        if (conflicto === 'RESERVA_DIARIA' && !turnosReservados.has(t.id_turno)) {
+          return { ...base, estado: 'NO_DISPONIBLE', motivo: String(conflicto) };
+        }
+        return { ...base, estado: 'OCUPADO', motivo: String(conflicto) };
+      }
+
+      return { ...base, estado: yaComenzo ? 'PASADO' : 'DISPONIBLE', motivo: null };
+    })
+  );
+}
+
+// Ids de recursos pertenecientes a categorías que se reservan por turno.
+async function obtenerIdsRecursosPorTurno(
+  supabase: ReturnType<typeof createServerComponentClient>,
+  recursos: { id_recurso: number; id_categoria?: number | null }[]
+): Promise<Set<number>> {
+  const { data: categorias } = await supabase
+    .from('recurso_categoria')
+    .select('id_categoria')
+    .eq('modo_reserva', 'TURNO');
+  const idsCategoria = new Set((categorias ?? []).map(c => c.id_categoria));
+  return new Set(
+    recursos.filter(r => r.id_categoria != null && idsCategoria.has(r.id_categoria)).map(r => r.id_recurso)
+  );
+}
+
 // Estado/disponibilidad de hoy para todos los recursos activos, usando
 // recurso_horario (apertura/cierre del día) y recurso_bloqueo, en slots de 30 min.
 export async function obtenerDisponibilidadRecursosHoy() {
@@ -1445,9 +1614,43 @@ export async function obtenerDisponibilidadRecursosHoy() {
 
     const ahora = new Date();
 
+    // Salones y quinchos: se muestran los turnos del catálogo en lugar de franjas de 30 min.
+    const idsPorTurno = await obtenerIdsRecursosPorTurno(supabase, recursos || []);
+    const turnosCatalogo = idsPorTurno.size > 0 ? await obtenerTurnosCatalogo() : [];
+    const turnosPorRecurso = new Map<number, TurnoEstadoDashboard[]>();
+    await Promise.all(
+      Array.from(idsPorTurno).map(async id => {
+        const rec = (recursos || []).find(r => r.id_recurso === id);
+        if (!rec || rec.estado !== 'DISPONIBLE') return;
+        turnosPorRecurso.set(id, await calcularEstadoTurnosUnidad(supabase, id, hoy, turnosCatalogo, ahoraBuenosAires));
+      })
+    );
+
     return (recursos || []).map(recurso => {
       const horario = (horarios || []).find(h => h.id_recurso === recurso.id_recurso);
       const enMantenimiento = recurso.estado !== 'DISPONIBLE';
+
+      if (idsPorTurno.has(recurso.id_recurso)) {
+        const turnos = turnosPorRecurso.get(recurso.id_recurso) ?? [];
+        return {
+          id_recurso: recurso.id_recurso,
+          nombre: recurso.nombre,
+          tipo_recurso: recurso.tipo_recurso,
+          deporte: recurso.deporte,
+          capacidad: recurso.capacidad,
+          estado: recurso.estado,
+          activo: recurso.activo,
+          enMantenimiento,
+          horaApertura: null,
+          horaCierre: null,
+          horariosOcupados: turnos.filter(t => t.estado === 'OCUPADO').map(t => t.nombre),
+          horariosDisponibles: turnos.filter(t => t.estado === 'DISPONIBLE').map(t => t.nombre),
+          horariosPasados: turnos.filter(t => t.estado === 'PASADO').map(t => t.nombre),
+          totalHorariosHoy: turnos.length,
+          porTurno: true,
+          turnos,
+        };
+      }
 
       const base = {
         id_recurso: recurso.id_recurso,
@@ -1540,6 +1743,30 @@ export async function obtenerDisponibilidadSemanalRecurso(idRecurso: number) {
 
     const ahora = new Date();
 
+    // Salones y quinchos: cada día muestra el estado de los turnos del catálogo.
+    const { data: recursoInfo } = await supabase
+      .from('recurso')
+      .select('id_recurso, id_categoria')
+      .eq('id_recurso', idRecurso)
+      .maybeSingle();
+    const esPorTurno = recursoInfo
+      ? (await obtenerIdsRecursosPorTurno(supabase, [recursoInfo])).has(idRecurso)
+      : false;
+
+    if (esPorTurno) {
+      const turnosCatalogo = await obtenerTurnosCatalogo();
+      return Promise.all(
+        fechas.map(async fecha => ({
+          fecha,
+          horaApertura: null,
+          horaCierre: null,
+          horariosDisponibles: [],
+          horariosOcupados: [],
+          turnos: await calcularEstadoTurnosUnidad(supabase, idRecurso, fecha, turnosCatalogo, ahoraBuenosAires),
+        }))
+      );
+    }
+
     // Expande cada bloqueo (que puede abarcar varios días) a una entrada por día
     // dentro de la semana consultada, para poder filtrar por `fecha === día` abajo.
     const bloqueosExpandidos = (bloqueos || []).flatMap(b =>
@@ -1618,5 +1845,229 @@ export async function obtenerReservasPorHorarioRecurso() {
   }
 }
 
+// ============================================================================
+// Reservas por turno: Salón Grande, Salón Chico y Quinchos.
+// Toda la lógica (acceso de socios, exclusividad diaria, asignación de quincho,
+// importes y adicionales) vive en las funciones SQL calcular_precio_turno,
+// consultar_disponibilidad_turnos y crear_reserva_turno. Estas acciones solo
+// validan la sesión/permisos y delegan.
+// ============================================================================
 
+// Categorías activas que se reservan por turno (para el formulario de reservas).
+export async function obtenerCategoriasTurno(): Promise<CategoriaTurno[]> {
+  const supabase = createServerComponentClient({ cookies });
+  await verificarConectividad(supabase);
 
+  const { data, error } = await supabase
+    .from('recurso_categoria')
+    .select('codigo, nombre, capacidad, acceso, asignacion_automatica, monto_sena')
+    .eq('activo', true)
+    .eq('modo_reserva', 'TURNO')
+    .order('id_categoria', { ascending: true });
+
+  if (error) {
+    throw new Error(`Error al cargar las categorías: ${error.message}`);
+  }
+
+  return (data || []) as CategoriaTurno[];
+}
+
+// Catálogo compartido de turnos (activos).
+export async function obtenerTurnosCatalogo(): Promise<TurnoCatalogo[]> {
+  const supabase = createServerComponentClient({ cookies });
+  await verificarConectividad(supabase);
+
+  const { data, error } = await supabase
+    .from('turno_catalogo')
+    .select('id_turno, codigo, nombre, hora_inicio, hora_fin, fin_dia_siguiente')
+    .eq('activo', true)
+    .order('orden', { ascending: true })
+    .order('id_turno', { ascending: true });
+
+  if (error) {
+    throw new Error(`Error al cargar los turnos: ${error.message}`);
+  }
+
+  return (data || []).map(turno => ({
+    ...turno,
+    hora_inicio: String(turno.hora_inicio).slice(0, 5),
+    hora_fin: String(turno.hora_fin).slice(0, 5),
+  }));
+}
+
+// Convierte una excepción de negocio en un resultado legible por el cliente.
+async function capturarResultadoTurno<T>(fn: () => Promise<T>): Promise<ResultadoTurno<T>> {
+  try {
+    return { ok: true, data: await fn() };
+  } catch (error) {
+    return { ok: false, message: error instanceof Error ? error.message : 'Ocurrió un error inesperado.' };
+  }
+}
+
+// Disponibilidad por turno de una categoría (solo lectura).
+export async function obtenerDisponibilidadTurnos(
+  categoria: string,
+  fecha: string,
+  idCliente?: number | null
+): Promise<ResultadoTurno<DisponibilidadTurnos>> {
+  return capturarResultadoTurno(() => consultarDisponibilidadTurnosInterna(categoria, fecha, idCliente));
+}
+
+async function consultarDisponibilidadTurnosInterna(
+  categoria: string,
+  fecha: string,
+  idCliente?: number | null
+): Promise<DisponibilidadTurnos> {
+  const supabase = createServerComponentClient({ cookies });
+  await verificarConectividad(supabase);
+
+  const { data, error } = await supabase.rpc('consultar_disponibilidad_turnos', {
+    p_categoria: categoria,
+    p_fecha: fecha,
+    p_id_cliente: idCliente ?? null,
+  });
+
+  if (error) {
+    throw new Error(`Error al consultar la disponibilidad: ${error.message}`);
+  }
+
+  const resultado = data as ({ success: boolean; message?: string } & Partial<DisponibilidadTurnos>) | null;
+
+  if (!resultado?.success) {
+    throw new Error(resultado?.message || 'No se pudo consultar la disponibilidad.');
+  }
+
+  return resultado as DisponibilidadTurnos;
+}
+
+// Importe exacto (tarifa + adicionales) calculado por la base.
+export async function calcularPrecioTurno(
+  idCliente: number,
+  categoria: string,
+  fecha: string,
+  adicionales: AdicionalSolicitado[] = []
+): Promise<ResultadoTurno<PrecioTurno>> {
+  return capturarResultadoTurno(() => calcularPrecioTurnoInterno(idCliente, categoria, fecha, adicionales));
+}
+
+async function calcularPrecioTurnoInterno(
+  idCliente: number,
+  categoria: string,
+  fecha: string,
+  adicionales: AdicionalSolicitado[]
+): Promise<PrecioTurno> {
+  const supabase = createServerComponentClient({ cookies });
+  await verificarConectividad(supabase);
+
+  const { data, error } = await supabase.rpc('calcular_precio_turno', {
+    p_id_cliente: idCliente,
+    p_categoria: categoria,
+    p_fecha: fecha,
+    p_adicionales: adicionales,
+  });
+
+  if (error) {
+    throw new Error(`Error al calcular el precio: ${error.message}`);
+  }
+
+  const resultado = data as ({ success: boolean; message?: string } & Partial<PrecioTurno>) | null;
+
+  if (!resultado?.success) {
+    throw new Error(resultado?.message || 'No se pudo calcular el precio.');
+  }
+
+  return resultado as PrecioTurno;
+}
+
+// Crea una reserva por turno de forma atómica. Para quinchos la unidad la asigna la
+// base (no enviar id_recurso salvo asignación manual de administración).
+export async function crearReservaTurno(datos: NuevaReservaTurnoInput): Promise<ResultadoTurno<ReservaTurnoCreada>> {
+  return capturarResultadoTurno(() => crearReservaTurnoInterna(datos));
+}
+
+async function crearReservaTurnoInterna(datos: NuevaReservaTurnoInput): Promise<ReservaTurnoCreada> {
+  const requestId = `RES-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
+  const metadata = {
+    id_cliente: datos.id_cliente,
+    categoria: datos.categoria,
+    fecha_reserva: datos.fecha_reserva,
+    id_turno: datos.id_turno,
+    adicionales: datos.adicionales ?? [],
+  };
+
+  try {
+    const permitido = await tienePermisoUsuario('reservas.crear');
+
+    if (!permitido) {
+      await logSystemEvent({
+        level: 'warning',
+        source: 'reservas',
+        event: 'RESERVA_CREATE_UNAUTHORIZED',
+        message: 'Intento de creación de reserva por turno sin permisos',
+        requestId,
+        metadata,
+      });
+
+      throw new Error('No tenés permisos para crear reservas.');
+    }
+
+    const supabase = createServerComponentClient({ cookies });
+    await verificarConectividad(supabase);
+
+    const { data, error } = await supabase.rpc('crear_reserva_turno', {
+      p_id_cliente: datos.id_cliente,
+      p_categoria: datos.categoria,
+      p_fecha: datos.fecha_reserva,
+      p_id_turno: datos.id_turno,
+      p_adicionales: datos.adicionales ?? [],
+      p_id_recurso: datos.id_recurso ?? null,
+    });
+
+    if (error) {
+      throw new Error(
+        /EXCLUSIVIDAD_DIARIA/.test(error.message)
+          ? 'La unidad ya no está disponible para esa fecha.'
+          : `Error al crear la reserva: ${error.message}`
+      );
+    }
+
+    const resultado = data as ({ success: boolean; error_code?: string; message?: string } & Partial<ReservaTurnoCreada>) | null;
+
+    if (!resultado?.success) {
+      throw new Error(
+        resultado?.message ||
+        `No se pudo crear la reserva (${resultado?.error_code || 'ERROR_DESCONOCIDO'}).`
+      );
+    }
+
+    await logSystemEvent({
+      level: 'info',
+      source: 'reservas',
+      event: 'RESERVA_CREATED',
+      message: 'Reserva por turno creada correctamente',
+      requestId,
+      metadata: {
+        ...metadata,
+        id_reserva: resultado.id_reserva,
+        id_recurso: resultado.id_recurso,
+        estado_reserva: resultado.estado_reserva,
+        costo_reserva: resultado.costo_reserva,
+      },
+    });
+
+    revalidatePath('/reservas');
+
+    return resultado as ReservaTurnoCreada;
+  } catch (error) {
+    await logSystemEvent({
+      level: 'error',
+      source: 'reservas',
+      event: 'RESERVA_CREATE_ERROR',
+      message: error instanceof Error ? error.message : 'Error desconocido al crear la reserva por turno',
+      requestId,
+      metadata,
+    });
+
+    throw error;
+  }
+}

@@ -94,7 +94,8 @@ export default function DescuentoForm({
   };
 
   const cruzaMedianoche = Boolean(horaDesde && horaHasta && horaHasta < horaDesde);
-  const campo = 'w-full border border-gray-300 rounded px-3 py-2';
+  const campo =
+    'block w-full rounded-md border border-gray-300 shadow-sm px-3 py-2 text-sm focus:border-blue-500 focus:ring focus:ring-blue-500 focus:ring-opacity-50';
 
   return (
     <form onSubmit={handleSubmit} className="bg-white rounded-lg shadow p-6 space-y-5">

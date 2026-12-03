@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { ApiResponse } from '@/types/api';
+import { validarApiKeyN8n } from '@/lib/auth/apiKeyN8n';
+import { obtenerCatalogoExterno } from '@/lib/externo/turnos';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -12,8 +14,7 @@ if (!supabaseUrl || !supabaseKey) {
 const supabase = createClient(supabaseUrl, supabaseKey);
 
 function validateApiKey(request: NextRequest): boolean {
-  const apiKey = request.headers.get('x-api-key');
-  return apiKey === process.env.N8N_API_KEY;
+  return validarApiKeyN8n(request);
 }
 
 export async function GET(request: NextRequest) {
@@ -27,22 +28,78 @@ export async function GET(request: NextRequest) {
     }
 
     const { searchParams } = new URL(request.url);
-    const tipo = searchParams.get('tipo'); // 'recursos', 'deportes', 'horarios', 'precios'
+    const tipo = searchParams.get('tipo'); // 'recursos', 'deportes', 'horarios', 'precios', 'categorias', 'turnos', 'adicionales'
 
     switch (tipo) {
+      case 'categorias':
+      case 'turnos':
+      case 'adicionales': {
+        // Catálogo de salones/quinchos: categorías, tarifas, turnos y adicionales
+        // leídos de la base (nada hardcodeado). El bot nunca debe inventar precios.
+        const hoyArgentina = new Intl.DateTimeFormat('en-CA', {
+          timeZone: 'America/Argentina/Buenos_Aires',
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit'
+        }).format(new Date());
+
+        const catalogo = await obtenerCatalogoExterno(supabase, hoyArgentina);
+        if (!catalogo.body.success) {
+          return NextResponse.json<ApiResponse>(catalogo.body, { status: catalogo.status });
+        }
+
+        const datos = catalogo.body.data as {
+          categorias: { adicionales: unknown[] }[];
+          turnos: unknown[];
+          moneda: string;
+        };
+
+        if (tipo === 'turnos') {
+          return NextResponse.json<ApiResponse>({ success: true, data: { turnos: datos.turnos } });
+        }
+
+        if (tipo === 'adicionales') {
+          return NextResponse.json<ApiResponse>({
+            success: true,
+            data: {
+              categorias: datos.categorias.map((categoria) => ({
+                ...categoria,
+                tarifas: undefined
+              })),
+              moneda: datos.moneda
+            }
+          });
+        }
+
+        return NextResponse.json<ApiResponse>(catalogo.body, { status: catalogo.status });
+      }
+
       case 'recursos':
+        // Las unidades de categorías con asignación automática (quinchos) no se listan:
+        // el cliente elige el turno, nunca el número de unidad.
         const { data: recursos } = await supabase
           .from('recurso')
-          .select('id_recurso, nombre, tipo_recurso, deporte, estado')
+          .select('id_recurso, nombre, tipo_recurso, deporte, estado, id_categoria')
           .eq('activo', true)
           .eq('estado', 'DISPONIBLE')
           .order('nombre');
 
+        const { data: categoriasAuto } = await supabase
+          .from('recurso_categoria')
+          .select('id_categoria, codigo')
+          .eq('asignacion_automatica', true);
+
+        const idsAuto = new Set((categoriasAuto || []).map(c => c.id_categoria));
+
+        const recursosVisibles = (recursos || []).filter(
+          r => r.id_categoria === null || !idsAuto.has(r.id_categoria)
+        );
+
         return NextResponse.json<ApiResponse>({
           success: true,
           data: {
-            recursos: recursos || [],
-            total: recursos?.length || 0
+            recursos: recursosVisibles,
+            total: recursosVisibles.length
           }
         });
 
@@ -103,10 +160,23 @@ export async function GET(request: NextRequest) {
           return acc;
         }, {} as Record<string, { precio_min: number; precio_max: number; precio_promedio: number }>);
 
+        const { data: preciosCategoria } = await supabase
+          .from('tarifa_categoria')
+          .select('tipo_cliente, precio, recurso_categoria!inner(codigo)')
+          .eq('activo', true);
+
+        const preciosPorCategoria = (preciosCategoria || []).reduce((acc, fila) => {
+          const categoria = Array.isArray(fila.recurso_categoria) ? fila.recurso_categoria[0] : fila.recurso_categoria;
+          if (!categoria?.codigo) return acc;
+          (acc[categoria.codigo] ||= {})[fila.tipo_cliente] = Number(fila.precio);
+          return acc;
+        }, {} as Record<string, Record<string, number>>);
+
         return NextResponse.json<ApiResponse>({
           success: true,
           data: {
             precios_por_deporte: preciosPorDeporte || {},
+            precios_por_categoria: preciosPorCategoria,
             moneda: 'ARS'
           }
         });
@@ -146,7 +216,12 @@ export async function GET(request: NextRequest) {
               'GET /api/external/info?tipo=recursos - Lista de recursos',
               'GET /api/external/info?tipo=deportes - Tipos de deporte',
               'GET /api/external/info?tipo=horarios - Horarios disponibles',
-              'GET /api/external/info?tipo=precios - Precios por deporte',
+              'GET /api/external/info?tipo=precios - Precios por deporte y por categoría',
+              'GET /api/external/info?tipo=categorias - Salón Grande/Chico y Quinchos: tarifas, turnos y adicionales',
+              'GET /api/external/info?tipo=turnos - Catálogo compartido de turnos',
+              'GET /api/external/info?tipo=adicionales - Adicionales por categoría',
+              'GET /api/external/disponibilidad?categoria=QUINCHO&fecha=AAAA-MM-DD&chat_id=... - Disponibilidad por turno',
+              'POST /api/external/precio - Calcular importe de una reserva por turno',
               'POST /api/external/disponibilidad - Consultar disponibilidad',
               'POST /api/external/reservas - Crear reserva'
             ]
