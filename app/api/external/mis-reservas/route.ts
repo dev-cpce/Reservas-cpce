@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
+import { validarApiKeyN8n } from '@/lib/auth/apiKeyN8n';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -11,8 +12,7 @@ if (!supabaseUrl || !supabaseKey) {
 const supabase = createClient(supabaseUrl, supabaseKey);
 
 function validateApiKey(request: NextRequest): boolean {
-  const apiKey = request.headers.get('x-api-key');
-  return apiKey === process.env.N8N_API_KEY;
+  return validarApiKeyN8n(request);
 }
 
 interface ApiResponse<T = unknown> {
@@ -131,6 +131,11 @@ export async function GET(request: NextRequest) {
         duracion_minutos,
         estado_reserva,
         costo_reserva,
+        costo_adicionales,
+        precio_total,
+        id_turno,
+        inicio_local,
+        fin_local,
         fecha_expiracion_pago,
         created_at,
         updated_at
@@ -257,6 +262,64 @@ export async function GET(request: NextRequest) {
     }
 
     // ========================================================
+    // 8b. Turnos y adicionales (solo reservas por turno)
+    // ========================================================
+
+    const turnoIds = [
+      ...new Set(
+        reservas
+          .map((reserva) => reserva.id_turno)
+          .filter((id): id is number => typeof id === 'number')
+      ),
+    ];
+
+    const turnosMap: Record<number, { nombre: string; codigo: string }> = {};
+    const adicionalesPorReserva: Record<number, unknown[]> = {};
+
+    if (turnoIds.length > 0) {
+      const { data: turnosData, error: turnosError } = await supabase
+        .from('turno_catalogo')
+        .select('id_turno, codigo, nombre')
+        .in('id_turno', turnoIds);
+
+      if (turnosError) {
+        return NextResponse.json<ApiResponse>(
+          { success: false, error: `Error al consultar los turnos: ${turnosError.message}` },
+          { status: 500 }
+        );
+      }
+
+      (turnosData || []).forEach((turno) => {
+        turnosMap[turno.id_turno] = { nombre: turno.nombre, codigo: turno.codigo };
+      });
+
+      const reservaIdsConTurno = reservas
+        .filter((reserva) => reserva.id_turno)
+        .map((reserva) => reserva.id_reserva);
+
+      const { data: adicionalesData, error: adicionalesError } = await supabase
+        .from('reserva_adicional')
+        .select('id_reserva, cantidad, precio_unitario, subtotal, adicional(codigo, nombre)')
+        .in('id_reserva', reservaIdsConTurno);
+
+      if (adicionalesError) {
+        return NextResponse.json<ApiResponse>(
+          { success: false, error: `Error al consultar los adicionales: ${adicionalesError.message}` },
+          { status: 500 }
+        );
+      }
+
+      (adicionalesData || []).forEach((fila) => {
+        (adicionalesPorReserva[fila.id_reserva] ||= []).push({
+          adicional: fila.adicional,
+          cantidad: fila.cantidad,
+          precio_unitario: fila.precio_unitario,
+          subtotal: fila.subtotal,
+        });
+      });
+    }
+
+    // ========================================================
     // 9. Crear mapa de recursos
     // ========================================================
 
@@ -331,6 +394,27 @@ export async function GET(request: NextRequest) {
             : null,
 
           costo: reserva.costo_reserva,
+
+          costo_adicionales: reserva.costo_adicionales,
+
+          // costo = lo cobrado online (seña o total); saldo = lo que se abona en el predio.
+          precio_total: reserva.precio_total ?? reserva.costo_reserva,
+
+          saldo: Math.max(
+            Number(reserva.precio_total ?? reserva.costo_reserva) - Number(reserva.costo_reserva),
+            0
+          ),
+
+          turno: reserva.id_turno
+            ? {
+                id_turno: reserva.id_turno,
+                ...(turnosMap[reserva.id_turno] ?? {}),
+                inicio_local: reserva.inicio_local,
+                fin_local: reserva.fin_local,
+              }
+            : null,
+
+          adicionales: adicionalesPorReserva[reserva.id_reserva] ?? [],
 
           estado: reserva.estado_reserva,
 

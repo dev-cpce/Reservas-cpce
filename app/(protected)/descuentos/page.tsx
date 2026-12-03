@@ -14,7 +14,7 @@ import {
   cambiarEstadoDescuento,
   obtenerPermisosDescuentos,
 } from '@/app/api/descuentos/actions';
-import { obtenerRecursosDisponibles } from '@/app/api/reservas/actions';
+import { obtenerRecursosPorDuracion } from '@/app/api/reservas/actions';
 
 const mensaje = (e: unknown, def: string) => (e instanceof Error && e.message ? e.message : def);
 
@@ -37,7 +37,7 @@ export default function DescuentosPage() {
       if (p.puedeVer) {
         const [lista, rec] = await Promise.all([
           obtenerDescuentos(),
-          obtenerRecursosDisponibles().catch(() => []),
+          obtenerRecursosPorDuracion().catch(() => []),
         ]);
         setDescuentos(lista);
         setRecursos(rec);

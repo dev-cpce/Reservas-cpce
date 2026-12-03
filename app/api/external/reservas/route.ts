@@ -4,6 +4,10 @@ import { ApiResponse } from '@/types/api';
 import { logSystemEvent } from '@/lib/logger';
 import { validarApiKeyN8n } from '@/lib/auth/apiKeyN8n';
 import { calcularHoraFinPorDuracion } from '@/lib/recursoDisponibilidad';
+import {
+  crearReservaTurnoExterna,
+  esSolicitudPorTurno,
+} from '@/lib/externo/turnos';
 
 function getSupabaseClient() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -118,6 +122,12 @@ export async function GET(request: NextRequest) {
         duracion_minutos,
         estado_reserva,
         costo_reserva,
+        costo_base,
+        costo_adicionales,
+        precio_total,
+        id_turno,
+        inicio_local,
+        fin_local,
         fecha_expiracion_pago,
         created_at,
         updated_at
@@ -201,6 +211,35 @@ export async function GET(request: NextRequest) {
     }
 
     // --------------------------------------------------------
+    // 4b. Turno y adicionales (solo reservas por turno)
+    // --------------------------------------------------------
+
+    let turno: { id_turno: number; codigo: string; nombre: string; hora_inicio: string; hora_fin: string } | null = null;
+    let adicionales: unknown[] = [];
+
+    if (reserva.id_turno) {
+      const { data: turnoData } = await supabase
+        .from('turno_catalogo')
+        .select('id_turno, codigo, nombre, hora_inicio, hora_fin')
+        .eq('id_turno', reserva.id_turno)
+        .maybeSingle();
+      turno = turnoData ?? null;
+
+      const { data: adicionalesData, error: adicionalesError } = await supabase
+        .from('reserva_adicional')
+        .select('cantidad, precio_unitario, subtotal, adicional(codigo, nombre)')
+        .eq('id_reserva', idReserva);
+
+      if (adicionalesError) {
+        return jsonResponse(500, {
+          success: false,
+          error: `Error al buscar los adicionales de la reserva: ${adicionalesError.message}`,
+        });
+      }
+      adicionales = adicionalesData ?? [];
+    }
+
+    // --------------------------------------------------------
     // 5. Respuesta
     // --------------------------------------------------------
 
@@ -208,6 +247,13 @@ export async function GET(request: NextRequest) {
       success: true,
       data: {
         ...reserva,
+        // costo_reserva = lo cobrado online (seña o total); saldo = lo que se abona en el predio.
+        saldo: Math.max(
+          Number(reserva.precio_total ?? reserva.costo_reserva) - Number(reserva.costo_reserva),
+          0
+        ),
+        turno,
+        adicionales,
 
         cliente: {
           id_cliente: cliente.id_cliente,
@@ -267,6 +313,20 @@ export async function POST(request: NextRequest) {
     }
 
     const body: CrearReservaExternalRequest = await request.json();
+
+    // Salón Grande / Salón Chico / Quinchos: reserva por turno. Toda la validación
+    // definitiva (acceso de socios, exclusividad diaria, asignación de unidad e
+    // importes) ocurre en la función crear_reserva_turno de Supabase.
+    if (esSolicitudPorTurno(body)) {
+      const resultadoTurno = await crearReservaTurnoExterna(
+        getSupabaseClient(),
+        body as unknown as Record<string, unknown>,
+        async (evento) => {
+          await logSystemEvent({ ...evento, source: 'reservas-external', requestId });
+        }
+      );
+      return jsonResponse(resultadoTurno.status, resultadoTurno.body);
+    }
 
     // --------------------------------------------------------
     // 1. Validar datos recibidos
@@ -340,7 +400,7 @@ export async function POST(request: NextRequest) {
     const { data: recurso, error: recursoError } = await supabase
       .from('recurso')
       .select(
-        'id_recurso, nombre, tipo_recurso, deporte, capacidad, estado, activo'
+        'id_recurso, nombre, tipo_recurso, deporte, capacidad, estado, activo, id_categoria'
       )
       .eq('id_recurso', body.id_recurso)
       .maybeSingle();
@@ -364,6 +424,24 @@ export async function POST(request: NextRequest) {
         success: false,
         error: 'El recurso no está disponible para realizar reservas.',
       });
+    }
+
+    // Las unidades de salones y quinchos no se reservan por id_recurso + duración:
+    // el cliente elige categoría y turno y la base asigna la unidad.
+    if (recurso.id_categoria) {
+      const { data: categoriaRecurso } = await supabase
+        .from('recurso_categoria')
+        .select('modo_reserva')
+        .eq('id_categoria', recurso.id_categoria)
+        .maybeSingle();
+
+      if (categoriaRecurso?.modo_reserva === 'TURNO') {
+        return jsonResponse(400, {
+          success: false,
+          error:
+            'Este recurso se reserva por turno: enviá categoria, fecha_reserva y turno (o id_turno).',
+        });
+      }
     }
 
     // --------------------------------------------------------

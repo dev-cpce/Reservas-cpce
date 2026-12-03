@@ -3,8 +3,15 @@
 import { useState } from 'react';
 import { Recurso } from '@/types';
 
+export interface CategoriaRecursoOpcion {
+  id_categoria: number;
+  codigo: string;
+  nombre: string;
+}
+
 interface RecursoFormProps {
   recurso?: Recurso;
+  categorias?: CategoriaRecursoOpcion[];
   onSubmit: (data: Omit<Recurso, 'id_recurso' | 'created_at' | 'updated_at'>) => Promise<void>;
   isSubmitting: boolean;
   onCancel: () => void;
@@ -12,6 +19,7 @@ interface RecursoFormProps {
 
 export default function RecursoForm({
   recurso,
+  categorias = [],
   onSubmit,
   isSubmitting,
   onCancel
@@ -22,6 +30,7 @@ export default function RecursoForm({
   const [capacidad, setCapacidad] = useState<string>(recurso?.capacidad != null ? String(recurso.capacidad) : '');
   const [estado, setEstado] = useState<Recurso['estado']>(recurso?.estado || 'DISPONIBLE');
   const [activo, setActivo] = useState<boolean>(recurso?.activo ?? true);
+  const [idCategoria, setIdCategoria] = useState<number | null>(recurso?.id_categoria ?? null);
   const [descripcion, setDescripcion] = useState(recurso?.descripcion || '');
   const [error, setError] = useState('');
 
@@ -42,7 +51,8 @@ export default function RecursoForm({
         capacidad: capacidad.trim() === '' ? null : Number(capacidad),
         estado,
         descripcion: descripcion.trim() || null,
-        activo
+        activo,
+        id_categoria: idCategoria
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Error al guardar el recurso');
@@ -113,6 +123,29 @@ export default function RecursoForm({
             <option value="BASQUET">Básquet</option>
             <option value="OTRO">Otro</option>
           </select>
+        </div>
+
+        <div className="mb-4">
+          <label htmlFor="categoria" className="block mb-2 text-sm font-medium text-gray-700">
+            Categoría
+          </label>
+          <select
+            id="categoria"
+            value={idCategoria ?? ''}
+            onChange={(e) => setIdCategoria(e.target.value === '' ? null : Number(e.target.value))}
+            className="w-full p-2 border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
+          >
+            <option value="">Sin categoría</option>
+            {categorias.map((c) => (
+              <option key={c.id_categoria} value={c.id_categoria}>
+                {c.nombre}
+              </option>
+            ))}
+          </select>
+          <p className="mt-1 text-xs text-gray-500">
+            La categoría define las reglas de reserva (turnos, acceso de socios, tarifa). No se puede cambiar si el
+            recurso ya tiene reservas.
+          </p>
         </div>
 
         <div className="mb-4">

@@ -14,6 +14,8 @@ export interface Recurso {
     estado: 'DISPONIBLE' | 'MANTENIMIENTO' | 'FUERA_SERVICIO';
     descripcion: string | null;
     activo: boolean;
+    // Categoría (Pádel, Salón Grande, Salón Chico, Quincho). NULL en recursos sin categoría.
+    id_categoria?: number | null;
     created_at: string;
     updated_at: string;
 }
@@ -88,6 +90,16 @@ export interface Reserva {
     id_recurso?: number | null;
     recurso?: Recurso;
     duracion_minutos?: number | null;
+
+    // Reservas por turno (Salón Grande / Salón Chico / Quinchos).
+    id_turno?: number | null;
+    costo_adicionales?: number | null;
+    // Precio completo del servicio. costo_reserva es lo cobrado online (seña o total).
+    precio_total?: number | null;
+    inicio_local?: string | null;
+    fin_local?: string | null;
+    turno?: { id_turno: number; nombre: string } | null;
+    adicionales?: { codigo: string; nombre: string; cantidad: number; subtotal: number }[];
     fecha_expiracion_pago?: string | null;
     tiene_pago_aprobado?: boolean;
 

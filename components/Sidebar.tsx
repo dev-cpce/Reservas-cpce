@@ -16,26 +16,54 @@ import {
     ShieldCheckIcon,
     ChatBubbleLeftRightIcon,
     ReceiptPercentIcon,
-    TicketIcon
+    TicketIcon,
+    ClockIcon,
+    ChevronDownIcon
 } from '@heroicons/react/24/outline';
 import { obtenerPermisosReportes } from '@/app/api/reportes/permissions';
 import { obtenerEsAdminMonitoreo } from '@/app/api/admin/monitoreo/actions';
 import { obtenerPermisosMensajes } from '@/app/api/mensajes/actions';
 import { obtenerPermisosDescuentos } from '@/app/api/descuentos/actions';
 import { obtenerPermisosVouchers } from '@/app/api/vouchers/actions';
+import { obtenerPermisosCatalogo } from '@/app/api/turnos/actions';
 
-const navigation = [
-    { name: 'Inicio', href: '/dashboard', icon: HomeIcon },
-    { name: 'Recursos', href: '/recursos', icon: TableCellsIcon },
-    { name: 'Bloqueos', href: '/bloqueos', icon: NoSymbolIcon },
-    { name: 'Reservas', href: '/reservas', icon: CalendarDaysIcon },
-    { name: 'Clientes', href: '/clientes', icon: UserGroupIcon },
-    { name: 'Pagos', href: '/pagos', icon: CreditCardIcon },
-    { name: 'Descuentos', href: '/descuentos', icon: ReceiptPercentIcon },
-    { name: 'Vouchers', href: '/vouchers', icon: TicketIcon },
-    { name: 'Mensajes', href: '/mensajes', icon: ChatBubbleLeftRightIcon },
-    { name: 'Reportes', href: '/reportes', icon: ChartBarIcon },
-    { name: 'Monitoreo', href: '/admin', icon: ShieldCheckIcon }
+type NavItem = { name: string; href: string; icon: typeof HomeIcon };
+type NavSection = {
+    titulo: string;
+    items: NavItem[];
+    desplegable?: boolean;
+};
+
+const inicio: NavItem = { name: 'Inicio', href: '/dashboard', icon: HomeIcon };
+
+const secciones: NavSection[] = [
+    {
+        titulo: 'Gestión',
+        items: [
+            { name: 'Reservas', href: '/reservas', icon: CalendarDaysIcon },
+            { name: 'Clientes', href: '/clientes', icon: UserGroupIcon },
+            { name: 'Pagos', href: '/pagos', icon: CreditCardIcon },
+            { name: 'Mensajes', href: '/mensajes', icon: ChatBubbleLeftRightIcon }
+        ]
+    },
+    {
+        titulo: 'Análisis y control',
+        items: [
+            { name: 'Reportes', href: '/reportes', icon: ChartBarIcon },
+            { name: 'Monitoreo', href: '/admin', icon: ShieldCheckIcon }
+        ]
+    },
+    {
+        titulo: 'Configuración',
+        desplegable: true,
+        items: [
+            { name: 'Recursos', href: '/recursos', icon: TableCellsIcon },
+            { name: 'Bloqueos', href: '/bloqueos', icon: NoSymbolIcon },
+            { name: 'Turnos y tarifas', href: '/turnos', icon: ClockIcon },
+            { name: 'Descuentos', href: '/descuentos', icon: ReceiptPercentIcon },
+            { name: 'Vouchers', href: '/vouchers', icon: TicketIcon }
+        ]
+    }
 ];
 
 export default function Sidebar() {
@@ -51,6 +79,8 @@ export default function Sidebar() {
 
     const [puedeVerVouchers, setPuedeVerVouchers] = useState(false);
 
+    const [puedeVerCatalogo, setPuedeVerCatalogo] = useState(false);
+
     useEffect(() => {
         let activo = true;
 
@@ -64,6 +94,18 @@ export default function Sidebar() {
             } catch {
                 if (activo) {
                     setPuedeVerDescuentos(false);
+                }
+            }
+
+            try {
+                const permisosCatalogo = await obtenerPermisosCatalogo();
+
+                if (activo) {
+                    setPuedeVerCatalogo(permisosCatalogo.puedeVer);
+                }
+            } catch {
+                if (activo) {
+                    setPuedeVerCatalogo(false);
                 }
             }
 
@@ -122,7 +164,7 @@ export default function Sidebar() {
         };
     }, []);
 
-    const navigationFiltrada = navigation.filter((item) => {
+    const itemVisible = (item: NavItem) => {
         if (item.href === '/reportes') {
             return puedeVerReportes;
         }
@@ -143,8 +185,46 @@ export default function Sidebar() {
             return puedeVerVouchers;
         }
 
+        if (item.href === '/turnos') {
+            return puedeVerCatalogo;
+        }
+
         return true;
-    });
+    };
+
+    const seccionesVisibles = secciones
+        .map((s) => ({ ...s, items: s.items.filter(itemVisible) }))
+        .filter((s) => s.items.length > 0);
+
+    const [configAbierta, setConfigAbierta] = useState(false);
+
+    const enConfiguracion = secciones
+        .find((s) => s.desplegable)
+        ?.items.some((i) => pathname === i.href || pathname.startsWith(i.href + '/'));
+
+    // Si se navega a una página de configuración, el desplegable se muestra abierto.
+    const configVisible = configAbierta || !!enConfiguracion;
+
+    const renderItem = (item: NavItem) => {
+        const Icon = item.icon;
+        const isActive = pathname === item.href || pathname.startsWith(item.href + '/');
+
+        return (
+            <Link
+                key={item.name}
+                href={item.href}
+                className={clsx(
+                    'flex items-center gap-x-3 px-4 py-2.5 text-sm font-medium rounded-lg transition-colors duration-200',
+                    isActive
+                        ? 'bg-blue-50 text-blue-600'
+                        : 'text-gray-700 hover:bg-gray-50 hover:text-blue-600'
+                )}
+            >
+                <Icon className="w-5 h-5" />
+                {item.name}
+            </Link>
+        );
+    };
 
     return (
         <div className="flex flex-col h-full bg-white border-r border-gray-200 w-64 py-4 shadow-md">
@@ -165,27 +245,39 @@ export default function Sidebar() {
                 </h2>
             </div>
 
-            <nav className="flex-1 px-3 space-y-1.5">
-                {navigationFiltrada.map((item) => {
-                    const Icon = item.icon;
-                    const isActive = pathname === item.href;
+            <nav className="flex-1 px-3 space-y-1 overflow-y-auto">
+                {renderItem(inicio)}
 
-                    return (
-                        <Link
-                            key={item.name}
-                            href={item.href}
-                            className={clsx(
-                                'flex items-center gap-x-3 px-4 py-2.5 text-sm font-medium rounded-lg transition-colors duration-200',
-                                isActive
-                                    ? 'bg-blue-50 text-blue-600'
-                                    : 'text-gray-700 hover:bg-gray-50 hover:text-blue-600'
-                            )}
-                        >
-                            <Icon className="w-5 h-5" />
-                            {item.name}
-                        </Link>
-                    );
-                })}
+                {seccionesVisibles.map((seccion) => (
+                    <div key={seccion.titulo} className="pt-4">
+                        {seccion.desplegable ? (
+                            <button
+                                type="button"
+                                onClick={() => setConfigAbierta((v) => !v)}
+                                aria-expanded={configVisible}
+                                className="w-full flex items-center justify-between px-4 mb-1 text-xs font-semibold uppercase tracking-wider text-gray-400 hover:text-gray-600 transition-colors"
+                            >
+                                {seccion.titulo}
+                                <ChevronDownIcon
+                                    className={clsx(
+                                        'w-4 h-4 transition-transform duration-200',
+                                        configVisible && 'rotate-180'
+                                    )}
+                                />
+                            </button>
+                        ) : (
+                            <p className="px-4 mb-1 text-xs font-semibold uppercase tracking-wider text-gray-400">
+                                {seccion.titulo}
+                            </p>
+                        )}
+
+                        {(!seccion.desplegable || configVisible) && (
+                            <div className="space-y-1">
+                                {seccion.items.map(renderItem)}
+                            </div>
+                        )}
+                    </div>
+                ))}
             </nav>
 
             <div className="px-3 mt-auto pt-4 border-t border-gray-200">

@@ -10,6 +10,8 @@ import {
 } from '@/types';
 import { PlusIcon } from '@heroicons/react/24/outline';
 import ReservaForm from '@/components/reservas/ReservaForm';
+import ReservaTurnoForm from '@/components/reservas/ReservaTurnoForm';
+import type { ReservaTurnoCreada } from '@/types/turnos';
 import ReservasList from '@/components/reservas/ReservasList';
 import notifications from '@/lib/notifications';
 import { useRealtimeReservas } from '@/lib/useRealtime';
@@ -23,7 +25,7 @@ import {
   cambiarEstadoReserva,
   obtenerPermisosReservas,
   obtenerClientesActivos,
-  obtenerRecursosDisponibles,
+  obtenerRecursosPorDuracion,
 } from '@/app/api/reservas/actions';
 
 export default function ReservasPage() {
@@ -34,6 +36,8 @@ export default function ReservasPage() {
   const [clientes, setClientes] = useState<Cliente[]>([]);
   const [recursos, setRecursos] = useState<Recurso[]>([]);
   const [mostrarFormulario, setMostrarFormulario] = useState(false);
+  // 'recurso' = Pádel (hora + duración); 'turno' = Salón Grande / Salón Chico / Quinchos.
+  const [tipoFormulario, setTipoFormulario] = useState<'recurso' | 'turno'>('recurso');
   const [errorMessage, setErrorMessage] = useState('');
 
   const [permisosReservas, setPermisosReservas] = useState({
@@ -64,7 +68,7 @@ export default function ReservasPage() {
           return [];
         }),
 
-        obtenerRecursosDisponibles().catch(error => {
+        obtenerRecursosPorDuracion().catch(error => {
           setErrorMessage('Error al cargar recursos: ' + error.message);
           return [];
         }),
@@ -139,6 +143,16 @@ export default function ReservasPage() {
     }
   };
 
+  const handleReservaTurnoCreada = async (reserva: ReservaTurnoCreada) => {
+    const nuevasReservas = await obtenerReservas();
+    setReservas(nuevasReservas);
+    setMostrarFormulario(false);
+    notifications.success(
+      `Reserva #${reserva.id_reserva} creada: ${reserva.recurso_nombre}.` +
+        (reserva.requiere_pago ? ' Pendiente de pago (10 minutos).' : ' Confirmada.')
+    );
+  };
+
   // Manejar creación de nuevo cliente
   const handleClienteCreado = (nuevoCliente: Cliente) => {
     setClientes(prevClientes => [
@@ -152,13 +166,29 @@ export default function ReservasPage() {
 
       <div className="flex justify-between items-center mb-6">
         {!mostrarFormulario && (
-          <button
-            onClick={() => setMostrarFormulario(true)}
-            className="flex items-center px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
-          >
-            <PlusIcon className="h-5 w-5 mr-2" />
-            Nueva Reserva
-          </button>
+          <div className="flex gap-3">
+            <button
+              onClick={() => {
+                setTipoFormulario('recurso');
+                setMostrarFormulario(true);
+              }}
+              className="flex items-center px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
+            >
+              <PlusIcon className="h-5 w-5 mr-2" />
+              Crear reserva Pádel
+            </button>
+            <button
+              onClick={() => {
+                setReservaEditando(undefined);
+                setTipoFormulario('turno');
+                setMostrarFormulario(true);
+              }}
+              className="flex items-center px-4 py-2 bg-white text-blue-600 border border-blue-600 rounded-lg hover:bg-blue-50 transition-colors"
+            >
+              <PlusIcon className="h-5 w-5 mr-2" />
+              Crear Reserva Salones
+            </button>
+          </div>
         )}
       </div>
 
@@ -168,7 +198,13 @@ export default function ReservasPage() {
         </div>
       )}
 
-      {mostrarFormulario ? (
+      {mostrarFormulario && tipoFormulario === 'turno' ? (
+        <ReservaTurnoForm
+          clientes={clientes}
+          onCreada={handleReservaTurnoCreada}
+          onCancel={() => setMostrarFormulario(false)}
+        />
+      ) : mostrarFormulario ? (
         <ReservaForm
           reserva={reservaEditando}
           clientes={clientes}
@@ -186,6 +222,7 @@ export default function ReservasPage() {
           reservas={reservas}
 
           onEdit={(reserva) => {
+            setTipoFormulario('recurso');
             setReservaEditando(reserva);
             setMostrarFormulario(true);
           }}

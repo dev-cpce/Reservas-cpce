@@ -171,15 +171,33 @@ export const ReservasList = ({
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
                     {formatearHora(reserva.hora_inicio)} - {formatearHora(reserva.hora_fin)}
+                    {reserva.id_turno != null && (
+                      <span className="block text-xs text-gray-500">
+                        {reserva.turno?.nombre ?? 'Turno'}
+                        {reserva.fin_local && reserva.fecha_reserva && reserva.fin_local.slice(0, 10) !== reserva.fecha_reserva
+                          ? ' · termina al día siguiente'
+                          : ''}
+                      </span>
+                    )}
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
                     {reserva.cliente ? `${reserva.cliente.nombre} ${reserva.cliente.apellido}` : '-'}
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
                     {reserva.recurso?.nombre || '-'}
+                    {(reserva.adicionales?.length ?? 0) > 0 && (
+                      <span className="block text-xs text-gray-500">
+                        {reserva.adicionales!.map(a => `${a.nombre} x${a.cantidad}`).join(', ')}
+                      </span>
+                    )}
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
                     ${(reserva.costo_reserva || reserva.costo_total || 0).toFixed(2)}
+                    {reserva.precio_total != null && Number(reserva.precio_total) > Number(reserva.costo_reserva) && (
+                      <span className="block text-xs text-gray-500">
+                        Seña · total ${Number(reserva.precio_total).toFixed(2)}
+                      </span>
+                    )}
                     {reserva.id_voucher != null ? (
                       <span className="ml-2 px-2 inline-flex text-xs leading-5 font-semibold rounded-full bg-purple-100 text-purple-800">
                         Voucher
@@ -219,8 +237,10 @@ export const ReservasList = ({
       <EyeIcon className="h-5 w-5" />
     </button>
 
-    {/* Editar - pendientes; confirmadas/canceladas con pago (o gratis: voucher/100%) solo ADMIN/GERENCIA */}
-    {(reserva.estado_reserva === 'pendiente' ||
+    {/* Editar - pendientes; confirmadas/canceladas con pago (o gratis: voucher/100%) solo ADMIN/GERENCIA.
+        Las reservas por turno (salones/quinchos) no se editan: se cancelan y se crean de nuevo. */}
+    {reserva.id_turno == null &&
+      (reserva.estado_reserva === 'pendiente' ||
       (puedeReasignar &&
         (reserva.tiene_pago_aprobado ||
           reserva.id_voucher != null ||

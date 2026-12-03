@@ -12,6 +12,7 @@ import {
 
 interface RecursosListProps {
   recursos: Recurso[];
+  categorias?: { id_categoria: number; nombre: string }[];
   onEdit: (recurso: Recurso) => void;
   onDelete: (id: number) => void;
   onChangeStatus: (id: number, activo: boolean) => void;
@@ -21,6 +22,7 @@ interface RecursosListProps {
 
 export default function RecursosList({
   recursos,
+  categorias = [],
   onEdit,
   onDelete,
   onChangeStatus,
@@ -154,6 +156,13 @@ export default function RecursosList({
               scope="col"
               className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider"
             >
+              Categoría
+            </th>
+
+            <th
+              scope="col"
+              className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider"
+            >
               Capacidad
             </th>
 
@@ -200,6 +209,10 @@ export default function RecursosList({
 
               <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
                 {recurso.deporte || '-'}
+              </td>
+
+              <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
+                {categorias.find((c) => c.id_categoria === recurso.id_categoria)?.nombre || '-'}
               </td>
 
               <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
