@@ -200,8 +200,24 @@ export async function obtenerReservas() {
       });
     }
 
+    // Categoría de cada recurso, para filtrar por Salón Grande / Salón Chico / Quinchos.
+    // Si estas consultas fallan, la lista carga igual (solo ese filtro queda vacío).
+    const categoriaPorRecurso = new Map<number, string>();
+    if (idsConTurno.length > 0) {
+      const [{ data: categorias }, { data: recursosCategoria }] = await Promise.all([
+        supabase.from('recurso_categoria').select('id_categoria, codigo'),
+        supabase.from('recurso').select('id_recurso, id_categoria'),
+      ]);
+      const codigos = new Map<number, string>((categorias ?? []).map(c => [c.id_categoria, c.codigo]));
+      (recursosCategoria ?? []).forEach(r => {
+        const codigo = codigos.get(r.id_categoria);
+        if (codigo) categoriaPorRecurso.set(r.id_recurso, codigo);
+      });
+    }
+
     return filas.map(reserva => ({
       ...reserva,
+      categoria_codigo: categoriaPorRecurso.get(reserva.id_recurso) ?? null,
       tiene_pago_aprobado: idsConPago.has(reserva.id_reserva),
       cliente: clientes.get(reserva.id_cliente) || null,
       recurso: recursos.get(reserva.id_recurso) || null,

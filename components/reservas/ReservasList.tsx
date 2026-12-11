@@ -1,11 +1,13 @@
 'use client';
 
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { Reserva, OpcionesCancelacionReserva } from '@/types';
 import { format, parseISO } from 'date-fns';
 import { es } from 'date-fns/locale';
 import { ReservaDetailsModal } from './ReservaDetailsModal';
 import { TiempoRestante } from './TiempoRestante';
+import { FiltrosReservas, FiltrosValor } from './FiltrosReservas';
+import { fechaDe, filtrarReservas, ordenarRango, rangoDePeriodo } from '@/lib/reservas-filtros';
 import { 
   EyeIcon,
   PencilIcon,
@@ -35,8 +37,7 @@ export const ReservasList = ({
 }: ReservasListProps) => {
   const [reservaSeleccionada, setReservaSeleccionada] = useState<Reserva | null>(null);
   const [modalAbierto, setModalAbierto] = useState(false);
-  const [estadoFiltro, setEstadoFiltro] = useState<string>('todos');
-  
+
   const obtenerFechaHoy = () => {
     const hoy = new Date();
     return hoy.getFullYear() + '-' + 
@@ -44,8 +45,11 @@ export const ReservasList = ({
            String(hoy.getDate()).padStart(2, '0');
   };
   
-  const [fechaFiltro, setFechaFiltro] = useState<string>(obtenerFechaHoy());
-  const [mostrarTodasLasFechas] = useState(false);
+  // Al entrar se ve el día de hoy, todos los espacios y todos los estados.
+  const [filtros, setFiltros] = useState<FiltrosValor>(() => {
+    const hoy = obtenerFechaHoy();
+    return { periodo: 'dia', fecha: hoy, desde: hoy, hasta: hoy, espacio: 'todos', estado: 'todos' };
+  });
 
   const handleCambioEstado = (id: number, estado: string) => {
     onCambiarEstado(id, estado);
@@ -75,63 +79,25 @@ export const ReservasList = ({
     }
   };
 
-  const reservasFiltradas = reservas.filter(reserva => {
-    const pasaEstado = estadoFiltro === 'todos' || reserva.estado_reserva === estadoFiltro;
-    
-    // Filtro por fecha - usar fecha_reserva como campo principal
-    const fechaReserva = reserva.fecha_reserva || reserva.fecha || '';
-    const pasaFecha = mostrarTodasLasFechas || fechaReserva === fechaFiltro;
-    
-    return pasaEstado && pasaFecha;
-  });
+  const rango = filtros.periodo === 'rango'
+    ? ordenarRango({ desde: filtros.desde, hasta: filtros.hasta })
+    : rangoDePeriodo(filtros.periodo, filtros.fecha);
+  const reservasFiltradas = filtrarReservas(reservas, { rango, espacio: filtros.espacio, estado: filtros.estado });
+  const variosDias = rango.desde !== rango.hasta;
+
+  const formatearDia = (fechaStr: string) => {
+    const texto = format(parseISO(fechaStr), "EEEE dd/MM", { locale: es });
+    return texto.charAt(0).toUpperCase() + texto.slice(1);
+  };
 
   return (
     <div className="bg-white shadow rounded-lg">
-      {/* Header con título y filtros */}
-      <div className="p-4 border-b border-gray-200">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          {/* Información de reservas */}
-          <div className="text-sm text-gray-600">
-            {reservasFiltradas.length} {reservasFiltradas.length === 1 ? 'reserva' : 'reservas'}
-            {!mostrarTodasLasFechas && ' para hoy'}
-          </div>
-        </div>
-        
-        {/* Controles de filtro */}
-        <div className="mt-4 flex flex-col sm:flex-row gap-3">
-
-          {/* Selector de fecha específica */}
-          {!mostrarTodasLasFechas && (
-            <div className="flex items-center gap-2">
-              <label className="text-sm text-gray-700">Fecha:</label>
-              <input
-                type="date"
-                value={fechaFiltro}
-                onChange={(e) => setFechaFiltro(e.target.value)}
-                className="px-3 py-1 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-              />
-              <button
-                onClick={() => setFechaFiltro(obtenerFechaHoy())}
-                className="px-3 py-1 bg-blue-600 text-white text-sm rounded-md hover:bg-blue-700 transition-colors"
-              >
-                Hoy
-              </button>
-            </div>
-          )}
-          
-          {/* Filtro de estado */}
-          <select
-            className="px-3 py-1 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-            value={estadoFiltro}
-            onChange={(e) => setEstadoFiltro(e.target.value)}
-          >
-            <option value="todos">Todos los estados</option>
-            <option value="pendiente">Pendiente</option>
-            <option value="confirmada">Confirmada</option>
-            <option value="cancelada">Cancelada</option>
-          </select>
-        </div>
-      </div>
+      <FiltrosReservas
+        valor={filtros}
+        onChange={setFiltros}
+        hoy={obtenerFechaHoy()}
+        rango={rango}
+      />
       
       {/* Tabla de reservas */}
       <div className="overflow-x-auto">
@@ -152,17 +118,25 @@ export const ReservasList = ({
             {reservasFiltradas.length === 0 ? (
               <tr>
                 <td colSpan={8} className="px-6 py-4 text-center text-gray-500">
-                  {mostrarTodasLasFechas 
-                    ? "No se encontraron reservas" 
-                    : fechaFiltro === new Date().toISOString().split('T')[0]
-                      ? "No hay reservas para hoy"
-                      : `No hay reservas para ${formatearFecha(fechaFiltro)}`
-                  }
+                  {variosDias
+                    ? `No hay reservas entre el ${formatearFecha(rango.desde)} y el ${formatearFecha(rango.hasta)}`
+                    : rango.desde === obtenerFechaHoy()
+                      ? 'No hay reservas para hoy'
+                      : `No hay reservas para el ${formatearFecha(rango.desde)}`}
                 </td>
               </tr>
             ) : (
-              reservasFiltradas.map((reserva) => (
-                <tr key={reserva.id_reserva} className="hover:bg-gray-50">
+              reservasFiltradas.map((reserva, indice) => (
+                <Fragment key={reserva.id_reserva}>
+                {/* Separador por día cuando el período abarca más de uno */}
+                {variosDias && (indice === 0 || fechaDe(reservasFiltradas[indice - 1]) !== fechaDe(reserva)) && (
+                  <tr className="bg-blue-50">
+                    <th colSpan={8} scope="colgroup" className="px-6 py-2 text-left text-sm font-semibold text-blue-800">
+                      {formatearDia(fechaDe(reserva))}
+                    </th>
+                  </tr>
+                )}
+                <tr className="hover:bg-gray-50">
                   <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
                     #{reserva.id_reserva}
                   </td>
@@ -325,6 +299,7 @@ export const ReservasList = ({
   </div>
 </td>
                 </tr>
+                </Fragment>
               ))
             )}
           </tbody>
