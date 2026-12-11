@@ -93,6 +93,7 @@ export interface Reserva {
 
     // Reservas por turno (Salón Grande / Salón Chico / Quinchos).
     id_turno?: number | null;
+    categoria_codigo?: string | null;
     costo_adicionales?: number | null;
     // Precio completo del servicio. costo_reserva es lo cobrado online (seña o total).
     precio_total?: number | null;
