@@ -2,9 +2,21 @@
 
 import { useState } from 'react';
 import { RecursoBloqueo, Recurso } from '@/types';
+import {
+  GrupoBloqueo,
+  TIPOS_ESPACIO,
+  HORA_FIN_DIA,
+  HORA_INICIO_DIA,
+  alternarConjunto,
+  compararNombres,
+  esTodoElDia,
+  idsDeTipo,
+  tipoDe,
+} from '@/lib/bloqueos-agrupados';
 
 interface BloqueoFormProps {
-  bloqueo?: RecursoBloqueo;
+  // Al editar se recibe el bloqueo completo (con todos sus recursos).
+  grupo?: GrupoBloqueo;
   recursos: Recurso[];
   onSubmit: (data: Omit<RecursoBloqueo, 'id_bloqueo' | 'created_at'>[]) => Promise<void>;
   isSubmitting: boolean;
@@ -13,22 +25,28 @@ interface BloqueoFormProps {
 
 const MAX_DIAS_RANGO = 366;
 
+const CLASE_CAMPO =
+  'w-full p-2 border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500';
+
+const hhmm = (h?: string) => (h ? h.slice(0, 5) : '');
+
 export default function BloqueoForm({
-  bloqueo,
+  grupo,
   recursos,
   onSubmit,
   isSubmitting,
   onCancel
 }: BloqueoFormProps) {
-  const [idsRecursos, setIdsRecursos] = useState<number[]>(
-    bloqueo?.id_recurso ? [bloqueo.id_recurso] : []
+  const [idsRecursos, setIdsRecursos] = useState<number[]>(grupo?.idsRecursos ?? []);
+  const [fecha, setFecha] = useState(grupo?.fecha || '');
+  const [fechaHasta, setFechaHasta] = useState(grupo?.fecha_fin || '');
+  const [todoElDia, setTodoElDia] = useState(
+    grupo ? esTodoElDia(grupo.hora_inicio, grupo.hora_fin) : false
   );
-  const [fecha, setFecha] = useState(bloqueo?.fecha || '');
-  const [fechaHasta, setFechaHasta] = useState(bloqueo?.fecha_fin || '');
-  const [horaInicio, setHoraInicio] = useState(bloqueo?.hora_inicio || '');
-  const [horaFin, setHoraFin] = useState(bloqueo?.hora_fin || '');
-  const [motivo, setMotivo] = useState(bloqueo?.motivo || '');
-  const [activo, setActivo] = useState<boolean>(bloqueo?.activo ?? true);
+  const [horaInicio, setHoraInicio] = useState(hhmm(grupo?.hora_inicio));
+  const [horaFin, setHoraFin] = useState(hhmm(grupo?.hora_fin));
+  const [motivo, setMotivo] = useState(grupo?.motivo || '');
+  const [activo, setActivo] = useState<boolean>(grupo?.activo ?? true);
   const [error, setError] = useState('');
 
   const toggleRecurso = (id: number) => {
@@ -36,6 +54,32 @@ export default function BloqueoForm({
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
     );
   };
+
+  const cambiarTodoElDia = (marcado: boolean) => {
+    setTodoElDia(marcado);
+    if (marcado) {
+      setHoraInicio(HORA_INICIO_DIA);
+      setHoraFin(HORA_FIN_DIA);
+    }
+  };
+
+  const todosLosIds = recursos.map((r) => r.id_recurso);
+  const todosMarcados = todosLosIds.length > 0 && todosLosIds.every((id) => idsRecursos.includes(id));
+
+  // Recursos ordenados por tipo y nombre (Quincho 2 antes que Quincho 10).
+  const ordenados = [...recursos].sort(
+    (a, b) =>
+      TIPOS_ESPACIO.findIndex((t) => t.valor === tipoDe(a.tipo_recurso)) -
+        TIPOS_ESPACIO.findIndex((t) => t.valor === tipoDe(b.tipo_recurso)) ||
+      compararNombres(a.nombre, b.nombre)
+  );
+
+  const atajos = [
+    { etiqueta: 'Todos', ids: todosLosIds },
+    ...TIPOS_ESPACIO.map((t) => ({ etiqueta: t.etiqueta, ids: idsDeTipo(recursos, t.valor) })).filter(
+      (a) => a.ids.length > 0
+    ),
+  ];
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -100,7 +144,7 @@ export default function BloqueoForm({
   return (
     <div className="bg-white p-6 rounded-lg shadow">
       <h2 className="text-xl font-semibold mb-4">
-        {bloqueo ? 'Editar Bloqueo' : 'Nuevo Bloqueo'}
+        {grupo ? 'Editar Bloqueo' : 'Nuevo Bloqueo'}
       </h2>
 
       {error && (
@@ -111,38 +155,52 @@ export default function BloqueoForm({
 
       <form onSubmit={handleSubmit}>
         <div className="mb-4">
-          <label className="block mb-2 text-sm font-medium text-gray-700">
-            {bloqueo ? 'Recurso' : 'Recursos'}
-          </label>
-          {bloqueo ? (
-            <select
-              id="recurso"
-              value={idsRecursos[0] || 0}
-              onChange={(e) => setIdsRecursos(Number(e.target.value) ? [Number(e.target.value)] : [])}
-              className="w-full p-2 border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
-              required
-            >
-              <option value={0}>Seleccione un recurso</option>
-              {recursos.map((recurso) => (
-                <option key={recurso.id_recurso} value={recurso.id_recurso}>
-                  {recurso.nombre}
-                </option>
-              ))}
-            </select>
-          ) : (
-            <div className="space-y-1 p-2 border border-gray-300 rounded">
-              {recursos.map((recurso) => (
-                <label key={recurso.id_recurso} className="flex items-center gap-2 text-sm text-gray-700">
-                  <input
-                    type="checkbox"
-                    checked={idsRecursos.includes(recurso.id_recurso)}
-                    onChange={() => toggleRecurso(recurso.id_recurso)}
-                  />
-                  {recurso.nombre}
-                </label>
-              ))}
+          <div className="flex flex-wrap items-center gap-2 mb-2">
+            <span className="text-sm font-medium text-gray-700">Recursos</span>
+            <span className="text-xs text-gray-500">
+              ({idsRecursos.length} seleccionado{idsRecursos.length === 1 ? '' : 's'})
+            </span>
+            <div className="flex flex-wrap gap-2 sm:ml-auto">
+              {atajos.map((a) => {
+                const activoAtajo =
+                  a.ids.length > 0 && a.ids.every((id) => idsRecursos.includes(id));
+                return (
+                  <button
+                    key={a.etiqueta}
+                    type="button"
+                    aria-pressed={activoAtajo}
+                    onClick={() =>
+                      setIdsRecursos((prev) =>
+                        a.etiqueta === 'Todos'
+                          ? todosMarcados ? [] : todosLosIds
+                          : alternarConjunto(prev, a.ids)
+                      )
+                    }
+                    className={`px-3 py-1 text-xs rounded-md border transition-colors ${
+                      activoAtajo
+                        ? 'bg-blue-600 border-blue-600 text-white'
+                        : 'bg-white border-gray-300 text-gray-700 hover:bg-blue-50 hover:border-blue-500'
+                    }`}
+                  >
+                    {a.etiqueta}
+                  </button>
+                );
+              })}
             </div>
-          )}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-4 gap-y-1 p-3 border border-gray-300 rounded max-h-64 overflow-y-auto">
+            {ordenados.map((recurso) => (
+              <label key={recurso.id_recurso} className="flex items-center gap-2 text-sm text-gray-700">
+                <input
+                  type="checkbox"
+                  checked={idsRecursos.includes(recurso.id_recurso)}
+                  onChange={() => toggleRecurso(recurso.id_recurso)}
+                />
+                {recurso.nombre}
+              </label>
+            ))}
+          </div>
         </div>
 
         <div className="mb-4 grid grid-cols-2 gap-3">
@@ -155,7 +213,7 @@ export default function BloqueoForm({
               id="fecha"
               value={fecha}
               onChange={(e) => setFecha(e.target.value)}
-              className="w-full p-2 border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className={CLASE_CAMPO}
               required
             />
           </div>
@@ -169,12 +227,12 @@ export default function BloqueoForm({
               value={fechaHasta}
               min={fecha || undefined}
               onChange={(e) => setFechaHasta(e.target.value)}
-              className="w-full p-2 border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className={CLASE_CAMPO}
             />
           </div>
         </div>
 
-        <div className="mb-4 grid grid-cols-2 gap-3">
+        <div className="mb-2 grid grid-cols-2 gap-3">
           <div>
             <label htmlFor="horaInicio" className="block mb-2 text-sm font-medium text-gray-700">
               Hora de Inicio
@@ -184,7 +242,8 @@ export default function BloqueoForm({
               id="horaInicio"
               value={horaInicio}
               onChange={(e) => setHoraInicio(e.target.value)}
-              className="w-full p-2 border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
+              disabled={todoElDia}
+              className={`${CLASE_CAMPO} disabled:bg-gray-100 disabled:text-gray-500`}
               required
             />
           </div>
@@ -197,11 +256,20 @@ export default function BloqueoForm({
               id="horaFin"
               value={horaFin}
               onChange={(e) => setHoraFin(e.target.value)}
-              className="w-full p-2 border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
+              disabled={todoElDia}
+              className={`${CLASE_CAMPO} disabled:bg-gray-100 disabled:text-gray-500`}
               required
             />
           </div>
         </div>
+        <label className="mb-4 flex items-center gap-2 text-sm text-gray-700">
+          <input
+            type="checkbox"
+            checked={todoElDia}
+            onChange={(e) => cambiarTodoElDia(e.target.checked)}
+          />
+          Todo el día ({HORA_INICIO_DIA} a {HORA_FIN_DIA})
+        </label>
 
         <div className="mb-4">
           <label htmlFor="motivo" className="block mb-2 text-sm font-medium text-gray-700">
@@ -212,7 +280,7 @@ export default function BloqueoForm({
             id="motivo"
             value={motivo}
             onChange={(e) => setMotivo(e.target.value)}
-            className="w-full p-2 border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
+            className={CLASE_CAMPO}
             placeholder="Ej: Mantenimiento programado"
           />
         </div>
@@ -225,7 +293,7 @@ export default function BloqueoForm({
             id="activo"
             value={activo ? '1' : '0'}
             onChange={(e) => setActivo(e.target.value === '1')}
-            className="w-full p-2 border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
+            className={CLASE_CAMPO}
             required
           >
             <option value="1">Activo</option>
@@ -246,7 +314,7 @@ export default function BloqueoForm({
             disabled={isSubmitting}
             className="px-4 py-2 bg-blue-600 rounded text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
           >
-            {isSubmitting ? 'Guardando...' : bloqueo ? 'Actualizar Bloqueo' : 'Crear Bloqueo'}
+            {isSubmitting ? 'Guardando...' : grupo ? 'Actualizar Bloqueo' : 'Crear Bloqueo'}
           </button>
         </div>
       </form>

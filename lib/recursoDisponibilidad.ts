@@ -56,8 +56,17 @@ export function haySolapamientoDeHorarios(
 ): boolean {
   const inicioAMin = puntoRelativoA(horaReferencia, inicioA);
   const finAMin = puntoRelativoA(horaReferencia, finA);
-  const inicioBMin = puntoRelativoA(horaReferencia, inicioB);
+  let inicioBMin = puntoRelativoA(horaReferencia, inicioB);
   const finBMin = puntoRelativoA(horaReferencia, finB);
+
+  // Un intervalo que empieza antes de la referencia y termina después de ella (p. ej. un
+  // bloqueo "todo el día" 00:00-23:59 con apertura a las 08:00) NO cruza la medianoche:
+  // sin esta excepción su inicio se desplazaba al día siguiente y quedaba invertido
+  // (inicio > fin), por lo que nunca solapaba con nada.
+  if (inicioBMin >= finBMin && horaAMinutos(inicioB) < horaAMinutos(finB)) {
+    inicioBMin = horaAMinutos(inicioB);
+  }
+
   return inicioAMin < finBMin && finAMin > inicioBMin;
 }
 

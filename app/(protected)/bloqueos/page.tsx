@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { RecursoBloqueo, Recurso } from '@/types';
+import type { GrupoBloqueo } from '@/lib/bloqueos-agrupados';
 import { PlusIcon } from '@heroicons/react/24/outline';
 import BloqueoForm from '@/components/bloqueos/BloqueoForm';
 import BloqueosList from '@/components/bloqueos/BloqueosList';
@@ -10,9 +11,9 @@ import notifications from '@/lib/notifications';
 import {
   obtenerBloqueos,
   crearBloqueosMultiples,
-  actualizarBloqueo,
-  eliminarBloqueo,
-  cambiarEstadoBloqueo
+  actualizarBloqueosGrupo,
+  eliminarBloqueosGrupo,
+  cambiarEstadoBloqueosGrupo
 } from '@/app/api/recurso-bloqueo/actions';
 
 import { obtenerRecursosDisponibles } from '@/app/api/reservas/actions';
@@ -24,8 +25,9 @@ import {
 export default function BloqueosPage() {
   const [bloqueos, setBloqueos] = useState<RecursoBloqueo[]>([]);
   const [recursos, setRecursos] = useState<Recurso[]>([]);
-  const [bloqueoEditando, setBloqueoEditando] =
-    useState<RecursoBloqueo | undefined>(undefined);
+  // Bloqueo en edición, con todos sus recursos.
+  const [grupoEditando, setGrupoEditando] =
+    useState<GrupoBloqueo | undefined>(undefined);
   const [mostrarFormulario, setMostrarFormulario] =
     useState(false);
   const [isLoading, setIsLoading] = useState(false);
@@ -111,37 +113,31 @@ export default function BloqueosPage() {
     }
   };
 
-  // Manejar actualización de bloqueo
+  // Manejar actualización de un bloqueo (todos sus recursos)
   const handleActualizarBloqueo = async (
-    bloqueo: Omit<
+    datos: Omit<
       RecursoBloqueo,
       'id_bloqueo' | 'created_at'
-    >
+    >[]
   ) => {
-    if (!bloqueoEditando) return;
+    if (!grupoEditando || datos.length === 0) return;
 
     setIsLoading(true);
     setErrorMessage('');
 
     try {
-      const bloqueoActualizado =
-        await actualizarBloqueo(
-          bloqueoEditando.id_bloqueo,
-          bloqueo
-        );
+      const { id_recurso: _omitido, ...campos } = datos[0];
+      void _omitido;
 
-      if (bloqueoActualizado) {
-        setBloqueos(prev =>
-          prev.map(item =>
-            item.id_bloqueo ===
-            bloqueoEditando.id_bloqueo
-              ? bloqueoActualizado
-              : item
-          )
-        );
-      }
+      await actualizarBloqueosGrupo(
+        grupoEditando.ids,
+        datos.map(d => d.id_recurso),
+        campos
+      );
 
-      setBloqueoEditando(undefined);
+      await cargarDatos();
+
+      setGrupoEditando(undefined);
       setMostrarFormulario(false);
     } catch {
       setErrorMessage(
@@ -156,20 +152,20 @@ export default function BloqueosPage() {
     }
   };
 
-  // Manejar eliminación de bloqueo
+  // Manejar eliminación de un bloqueo (todos sus recursos)
   const handleEliminarBloqueo = async (
-    id: number
+    ids: number[]
   ) => {
     setIsLoading(true);
     setErrorMessage('');
 
     try {
-      await eliminarBloqueo(id);
+      await eliminarBloqueosGrupo(ids);
 
       setBloqueos(prev =>
         prev.filter(
           bloqueo =>
-            bloqueo.id_bloqueo !== id
+            !ids.includes(bloqueo.id_bloqueo)
         )
       );
     } catch {
@@ -185,30 +181,27 @@ export default function BloqueosPage() {
     }
   };
 
-  // Manejar cambio de estado
+  // Manejar cambio de estado (todos los recursos del bloqueo)
   const handleCambiarEstado = async (
-    id: number,
+    ids: number[],
     activo: boolean
   ) => {
     setIsLoading(true);
     setErrorMessage('');
 
     try {
-      const bloqueoActualizado =
-        await cambiarEstadoBloqueo(
-          id,
-          activo
-        );
+      await cambiarEstadoBloqueosGrupo(
+        ids,
+        activo
+      );
 
-      if (bloqueoActualizado) {
-        setBloqueos(prev =>
-          prev.map(item =>
-            item.id_bloqueo === id
-              ? bloqueoActualizado
-              : item
-          )
-        );
-      }
+      setBloqueos(prev =>
+        prev.map(item =>
+          ids.includes(item.id_bloqueo)
+            ? { ...item, activo }
+            : item
+        )
+      );
     } catch {
       setErrorMessage(
         'Error al cambiar el estado del bloqueo. Intenta nuevamente.'
@@ -223,14 +216,14 @@ export default function BloqueosPage() {
   };
 
   const handleEditarBloqueo = (
-    bloqueo: RecursoBloqueo
+    grupo: GrupoBloqueo
   ) => {
-    setBloqueoEditando(bloqueo);
+    setGrupoEditando(grupo);
     setMostrarFormulario(true);
   };
 
   const handleCerrarFormulario = () => {
-    setBloqueoEditando(undefined);
+    setGrupoEditando(undefined);
     setMostrarFormulario(false);
   };
 
@@ -240,8 +233,8 @@ export default function BloqueosPage() {
       'id_bloqueo' | 'created_at'
     >[]
   ) => {
-    if (bloqueoEditando) {
-      await handleActualizarBloqueo(data[0]);
+    if (grupoEditando) {
+      await handleActualizarBloqueo(data);
     } else {
       await handleCrearBloqueo(data);
     }
@@ -284,7 +277,7 @@ export default function BloqueosPage() {
 
       {mostrarFormulario ? (
         <BloqueoForm
-          bloqueo={bloqueoEditando}
+          grupo={grupoEditando}
           recursos={recursos}
           onSubmit={handleSubmitFormulario}
           isSubmitting={isLoading}
