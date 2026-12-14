@@ -190,3 +190,19 @@ export interface ReservaTurnoInfo {
 // (por ejemplo, cliente no socio) se devuelven como datos: en producción Next.js oculta el
 // mensaje de las excepciones lanzadas desde una server action.
 export type ResultadoTurno<T> = { ok: true; data: T } | { ok: false; message: string };
+
+// ---------------------------------------------------------------------------
+// Tarifas de Pádel (importe por cancha, tipo de cliente y duración)
+// ---------------------------------------------------------------------------
+export interface CanchaPadelAdmin {
+  id_recurso: number;
+  nombre: string;
+  // Clave "SOCIO_90", "NO_SOCIO_120", etc. null = sin tarifa vigente.
+  precios: Record<string, number | null>;
+}
+
+export interface TarifasPadelAdmin {
+  canchas: CanchaPadelAdmin[];
+  // Tarifas con vigencia futura (esta pantalla no las modifica).
+  futuras: number;
+}

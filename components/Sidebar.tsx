@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import Image from 'next/image';
 import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import clsx from 'clsx';
@@ -229,20 +230,17 @@ export default function Sidebar() {
     return (
         <div className="flex flex-col h-full bg-white border-r border-gray-200 w-64 py-4 shadow-md">
             <div className="px-6 mb-8 flex items-center">
-                <div className="bg-blue-600 text-white p-2 rounded mr-2">
-                    <svg
-                        xmlns="http://www.w3.org/2000/svg"
-                        className="h-5 w-5"
-                        viewBox="0 0 20 20"
-                        fill="currentColor"
-                    >
-                        <path d="M10.707 2.293a1 1 0 00-1.414 0l-7 7a1 1 0 001.414 1.414L4 10.414V17a1 1 0 001 1h2a1 1 0 001-1v-2a1 1 0 011-1h2a1 1 0 001 1v2a1 1 0 001 1h2a1 1 0 001-1v-6.586l.293.293a1 1 0 001.414-1.414l-7-7z" />
-                    </svg>
-                </div>
-
-                <h2 className="text-xl font-semibold text-gray-900">
-                    ReservaYA
-                </h2>
+                <Link href="/dashboard" aria-label="Ir al panel de control" className="block">
+                    <Image
+                        src="/logo-reservaya.png"
+                        alt="ReservaYA"
+                        width={480}
+                        height={92}
+                        priority
+                        unoptimized
+                        className="h-10 w-auto"
+                    />
+                </Link>
             </div>
 
             <nav className="flex-1 px-3 space-y-1 overflow-y-auto">

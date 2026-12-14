@@ -18,7 +18,17 @@ import {
   validarPrecio,
   validarTurno,
 } from '@/lib/catalogo';
+import {
+  DURACIONES_PADEL,
+  claveCelda,
+  contarTarifasFuturas,
+  planificarCambios,
+  preciosVigentes,
+  type CambioTarifa,
+  type TarifaFila,
+} from '@/lib/tarifas-padel';
 import type {
+  TarifasPadelAdmin,
   AdicionalAdmin,
   AdicionalInput,
   CatalogoAdmin,
@@ -421,4 +431,152 @@ export async function guardarAdicionalCategoria(input: {
     cantidad_maxima: cantidadMaxima,
   });
   revalidatePath('/turnos');
+}
+
+// ---------------------------------------------------------------------------
+// Tarifas de Pádel (tabla `tarifa`: una fila por cancha, tipo de cliente y duración)
+// ---------------------------------------------------------------------------
+const hoyArgentina = () =>
+  new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Argentina/Catamarca' }).format(new Date());
+
+async function cargarCanchasPadel(supabase: ReturnType<typeof createServerComponentClient>) {
+  const { data, error } = await supabase
+    .from('recurso')
+    .select('id_recurso, nombre')
+    .eq('activo', true)
+    .eq('deporte', 'PADEL');
+
+  if (error) {
+    throw new Error(`No se pudieron cargar las canchas: ${error.message}`);
+  }
+
+  return ((data ?? []) as { id_recurso: number; nombre: string }[]).sort((a, b) =>
+    a.nombre.localeCompare(b.nombre, 'es', { numeric: true, sensitivity: 'base' })
+  );
+}
+
+async function cargarTarifasPadel(supabase: ReturnType<typeof createServerComponentClient>, ids: number[]) {
+  if (ids.length === 0) return [] as TarifaFila[];
+
+  const { data, error } = await supabase
+    .from('tarifa')
+    .select('id_tarifa, id_recurso, tipo_cliente, duracion_minutos, precio, vigente_desde, vigente_hasta, activo')
+    .in('id_recurso', ids)
+    .eq('activo', true);
+
+  if (error) {
+    throw new Error(`No se pudieron cargar las tarifas: ${error.message}`);
+  }
+
+  return (data ?? []) as TarifaFila[];
+}
+
+export async function obtenerTarifasPadel(): Promise<TarifasPadelAdmin> {
+  await exigirPermiso('catalogo.ver', 'No tenés permisos para ver turnos, tarifas y adicionales.');
+
+  const supabase = createServerComponentClient({ cookies });
+  const canchas = await cargarCanchasPadel(supabase);
+  const filas = await cargarTarifasPadel(supabase, canchas.map(c => c.id_recurso));
+  const hoy = hoyArgentina();
+
+  return {
+    canchas: canchas.map(c => ({ ...c, precios: preciosVigentes(filas, c.id_recurso, hoy) })),
+    futuras: contarTarifasFuturas(filas, hoy),
+  };
+}
+
+// Guarda los precios pedidos (ver guardarTarifasPadel). Los cambios solo afectan reservas NUEVAS (cada reserva
+// conserva el precio con que se creó). Devuelve cuántas tarifas se modificaron o crearon.
+async function ejecutarGuardadoTarifasPadel(cambios: CambioTarifa[]): Promise<{ actualizadas: number; creadas: number; sinCambio: number }> {
+  await exigirEdicion();
+
+  if (!Array.isArray(cambios) || cambios.length === 0 || cambios.length > 200) {
+    throw new Error('No hay precios para guardar.');
+  }
+
+  const supabase = createServerComponentClient({ cookies });
+  const canchas = await cargarCanchasPadel(supabase);
+  const idsValidos = new Set(canchas.map(c => c.id_recurso));
+  const vistos = new Set<string>();
+  const limpios: CambioTarifa[] = [];
+
+  for (const c of cambios) {
+    if (!idsValidos.has(Number(c.id_recurso))) {
+      throw new Error('Una de las canchas no existe o no está activa.');
+    }
+    if (c.tipo_cliente !== 'SOCIO' && c.tipo_cliente !== 'NO_SOCIO') {
+      throw new Error('El tipo de cliente no es válido.');
+    }
+    if (!(DURACIONES_PADEL as readonly number[]).includes(Number(c.duracion_minutos))) {
+      throw new Error('La duración debe ser de 90 o 120 minutos.');
+    }
+
+    const precio = validarPrecio(c.precio);
+    if (precio <= 0) {
+      throw new Error('El precio de una cancha debe ser mayor a 0.');
+    }
+
+    const clave = `${c.id_recurso}|${claveCelda(c.tipo_cliente, Number(c.duracion_minutos))}`;
+    if (vistos.has(clave)) continue;
+    vistos.add(clave);
+    limpios.push({ id_recurso: Number(c.id_recurso), tipo_cliente: c.tipo_cliente, duracion_minutos: Number(c.duracion_minutos), precio });
+  }
+
+  const filas = await cargarTarifasPadel(supabase, Array.from(idsValidos));
+  const plan = planificarCambios(filas, limpios, hoyArgentina());
+
+  // Si faltan las políticas de Supabase, un UPDATE no falla: afecta 0 filas. Se detecta acá.
+  const mensajePermisos =
+    'Supabase no permitió guardar el cambio. Falta ejecutar el SQL de permisos de tarifas (ver instrucciones).';
+
+  for (const u of plan.actualizar) {
+    const { data, error } = await supabase
+      .from('tarifa')
+      .update({ precio: u.precio })
+      .eq('id_tarifa', u.id_tarifa)
+      .select('id_tarifa');
+
+    if (error) {
+      throw new Error(`No se pudo guardar la tarifa: ${error.message}`);
+    }
+    if (!data || data.length === 0) {
+      throw new Error(mensajePermisos);
+    }
+  }
+
+  if (plan.insertar.length > 0) {
+    const { data, error } = await supabase
+      .from('tarifa')
+      .insert(plan.insertar.map(i => ({ ...i, activo: true })))
+      .select('id_tarifa');
+
+    if (error) {
+      throw new Error(error.code === '42501' ? mensajePermisos : `No se pudo crear la tarifa: ${error.message}`);
+    }
+    if (!data || data.length !== plan.insertar.length) {
+      throw new Error(mensajePermisos);
+    }
+  }
+
+  await auditar('TARIFA_PADEL_SAVED', 'Tarifas de Pádel guardadas', {
+    cambios: [
+      ...plan.actualizar.map(u => ({ ...u.cambio, precio_anterior: u.anterior })),
+      ...plan.insertar.map(i => ({ ...i, precio_anterior: null })),
+    ],
+  });
+  revalidatePath('/turnos');
+
+  return { actualizadas: plan.actualizar.length, creadas: plan.insertar.length, sinCambio: plan.sinCambio };
+}
+
+// En producción Next oculta el mensaje de los errores lanzados por una server action,
+// por eso el resultado (o el motivo del fallo) vuelve como dato y no como excepción.
+export async function guardarTarifasPadel(
+  cambios: CambioTarifa[]
+): Promise<{ ok: true; actualizadas: number; creadas: number; sinCambio: number } | { ok: false; message: string }> {
+  try {
+    return { ok: true, ...(await ejecutarGuardadoTarifasPadel(cambios)) };
+  } catch (error) {
+    return { ok: false, message: error instanceof Error ? error.message : "No se pudieron guardar las tarifas." };
+  }
 }

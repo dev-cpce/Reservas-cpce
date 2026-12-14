@@ -6,12 +6,14 @@ import type { CatalogoAdmin } from '@/types/turnos';
 import TurnosTab from '@/components/turnos/TurnosTab';
 import CategoriasTab from '@/components/turnos/CategoriasTab';
 import AdicionalesTab from '@/components/turnos/AdicionalesTab';
+import PadelTab from '@/components/turnos/PadelTab';
 import { obtenerCatalogoAdmin, obtenerPermisosCatalogo } from '@/app/api/turnos/actions';
 
-type Pestania = 'turnos' | 'categorias' | 'adicionales';
+type Pestania = 'turnos' | 'padel' | 'categorias' | 'adicionales';
 
 const PESTANIAS: { id: Pestania; etiqueta: string }[] = [
   { id: 'turnos', etiqueta: 'Turnos' },
+  { id: 'padel', etiqueta: 'Pádel: tarifas' },
   { id: 'categorias', etiqueta: 'Salones y quinchos: capacidad y tarifas' },
   { id: 'adicionales', etiqueta: 'Adicionales' },
 ];
@@ -84,6 +86,7 @@ export default function TurnosPage() {
       {pestania === 'turnos' && (
         <TurnosTab turnos={catalogo.turnos} puedeEditar={permisos.puedeEditar} onCambio={cargar} />
       )}
+      {pestania === 'padel' && <PadelTab puedeEditar={permisos.puedeEditar} />}
       {pestania === 'categorias' && (
         <CategoriasTab
           categorias={catalogo.categorias}
