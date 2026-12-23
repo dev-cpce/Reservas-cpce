@@ -14,6 +14,9 @@ import ReservaTurnoForm from '@/components/reservas/ReservaTurnoForm';
 import type { ReservaTurnoCreada } from '@/types/turnos';
 import ReservasList from '@/components/reservas/ReservasList';
 import notifications from '@/lib/notifications';
+import CobroModal from '@/components/reservas/CobroModal';
+import type { MedioCobro } from '@/components/reservas/FormaCobro';
+import { generarLinkPago, registrarPagoEfectivo } from '@/app/api/reservas/cobro';
 import { useRealtimeReservas } from '@/lib/useRealtime';
 
 // Importar las acciones del servidor
@@ -39,6 +42,7 @@ export default function ReservasPage() {
   // 'recurso' = Pádel (hora + duración); 'turno' = Salón Grande / Salón Chico / Quinchos.
   const [tipoFormulario, setTipoFormulario] = useState<'recurso' | 'turno'>('recurso');
   const [errorMessage, setErrorMessage] = useState('');
+  const [cobro, setCobro] = useState<{ idReserva: number; mensaje: string; link: string } | null>(null);
 
   const [permisosReservas, setPermisosReservas] = useState({
     puedeEliminar: false,
@@ -109,9 +113,33 @@ export default function ReservasPage() {
     }, [cargarDatos])
   );
 
+  // Cobro de una reserva ya creada: un fallo acá no deshace la reserva, solo se avisa.
+  const cobrarReserva = async (idReserva: number, medio: MedioCobro) => {
+    try {
+      const resultado = medio === 'efectivo'
+        ? await registrarPagoEfectivo(idReserva)
+        : await generarLinkPago(idReserva);
+
+      if (!resultado.ok) {
+        setErrorMessage(`Reserva #${idReserva}: ${resultado.message}`);
+        notifications.error(medio === 'efectivo' ? 'No se registró el pago' : 'No se generó el link de pago');
+      } else if (!resultado.sinPago) {
+        setCobro({ idReserva, mensaje: resultado.mensaje, link: resultado.link });
+      } else if (medio === 'efectivo') {
+        notifications.success(`Reserva #${idReserva} confirmada.`);
+      }
+    } catch {
+      setErrorMessage(`Reserva #${idReserva}: no se pudo procesar el cobro. Revisala en la lista.`);
+    }
+    setReservas(await obtenerReservas());
+  };
+
   const handleSubmitReserva = async (
-    datos: NuevaReservaRecursoInput
+    datos: NuevaReservaRecursoInput,
+    medioCobro: MedioCobro
   ) => {
+    let idCreada: number | null = null;
+
     try {
       setErrorMessage('');
 
@@ -121,7 +149,7 @@ export default function ReservasPage() {
           datos
         );
       } else {
-        await crearReservaRecurso(datos);
+        idCreada = await crearReservaRecurso(datos);
       }
 
       const nuevasReservas = await obtenerReservas();
@@ -129,6 +157,8 @@ export default function ReservasPage() {
 
       setMostrarFormulario(false);
       setReservaEditando(undefined);
+
+      if (idCreada != null) await cobrarReserva(idCreada, medioCobro);
 
     } catch (error) {
       setErrorMessage(
@@ -143,14 +173,15 @@ export default function ReservasPage() {
     }
   };
 
-  const handleReservaTurnoCreada = async (reserva: ReservaTurnoCreada) => {
+  const handleReservaTurnoCreada = async (reserva: ReservaTurnoCreada, medioCobro: MedioCobro) => {
     const nuevasReservas = await obtenerReservas();
     setReservas(nuevasReservas);
     setMostrarFormulario(false);
     notifications.success(
       `Reserva #${reserva.id_reserva} creada: ${reserva.recurso_nombre}.` +
-        (reserva.requiere_pago ? ' Pendiente de pago (10 minutos).' : ' Confirmada.')
+        (reserva.requiere_pago ? '' : ' Confirmada.')
     );
+    if (reserva.requiere_pago) await cobrarReserva(reserva.id_reserva, medioCobro);
   };
 
   // Manejar creación de nuevo cliente
@@ -220,6 +251,7 @@ export default function ReservasPage() {
       ) : (
         <ReservasList
           reservas={reservas}
+          onLinkPago={(id) => cobrarReserva(id, 'link')}
 
           onEdit={(reserva) => {
             setTipoFormulario('recurso');
@@ -273,6 +305,8 @@ export default function ReservasPage() {
           puedeReasignar={permisosReservas.puedeReasignar}
         />
       )}
+
+      {cobro && <CobroModal {...cobro} onClose={() => setCobro(null)} />}
 
     </div>
   );

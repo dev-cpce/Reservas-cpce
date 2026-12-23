@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { logSystemEvent } from "@/lib/logger";
+import { decidirAvisoDePago } from "@/lib/cobro";
 import { validarApiKeyN8n } from "@/lib/auth/apiKeyN8n";
 import { 
   ApiResponse, 
@@ -88,7 +89,7 @@ export async function POST(request: NextRequest) {
     // 1. Verificar que la reserva existe
     const { data: reserva, error: reservaError } = await supabase
       .from('reserva')
-      .select('id_reserva, fecha_reserva, hora_inicio, hora_fin, estado_reserva, costo_reserva')
+      .select('id_reserva, id_cliente, fecha_reserva, hora_inicio, hora_fin, estado_reserva, costo_reserva')
       .eq('id_reserva', body.id_reserva)
       .single();
 
@@ -102,6 +103,43 @@ export async function POST(request: NextRequest) {
     let message = "";
     let accion: 'creado' | 'actualizado' = 'actualizado';
     let estadoPagoAnterior: string | null = null;
+
+    // Un pago aprobado no se pisa con otro (segundo link pagado o intento rechazado posterior).
+    const { data: aprobados, error: aprobadoError } = await supabase
+      .from('pago')
+      .select('id_pago, id_reserva, monto, estado_pago, mp_id, fecha_pago')
+      .eq('id_reserva', body.id_reserva)
+      .eq('estado_pago', 'aprobado')
+      .limit(1);
+
+    if (aprobadoError) {
+      return fallar(500, "Error al consultar el pago en la base de datos", {
+        detalle: aprobadoError.message,
+      });
+    }
+
+    const aprobado = aprobados?.[0] ?? null;
+    const decision = decidirAvisoDePago(aprobado, body);
+
+    if (decision !== 'registrar') {
+      const duplicado = decision === 'duplicado';
+      await logSystemEvent({
+        level: duplicado ? 'critical' : 'warning',
+        source: 'pagos-external',
+        event: duplicado ? 'PAGO_DUPLICADO' : 'PAGO_AVISO_IGNORADO',
+        message: duplicado
+          ? `Segundo pago aprobado para la reserva #${body.id_reserva} (pago de Mercado Pago ${body.mp_id ?? 'sin id'}): hay que devolverlo.`
+          : `Aviso "${body.estado_pago}" ignorado: la reserva #${body.id_reserva} ya tiene un pago aprobado.`,
+        requestId,
+        metadata: { ...meta, id_pago: aprobado!.id_pago, mp_id_registrado: aprobado!.mp_id, monto_recibido: body.monto },
+      });
+
+      return jsonResponse(200, {
+        success: true,
+        data: aprobado,
+        message: 'La reserva ya tenía un pago aprobado; se conservó ese registro.',
+      });
+    }
 
     // 2. UPSERT: Verificar si ya existe un pago para esta reserva con el mismo mp_id
     if (body.mp_id) {
@@ -229,6 +267,36 @@ export async function POST(request: NextRequest) {
         estado_pago_anterior: estadoPagoAnterior,
       },
     });
+
+    // Reservas cargadas desde el panel a clientes sin WhatsApp: n8n no puede confirmarlas
+    // (su confirmación requiere chat_id), así que se confirman acá. Con chat_id sigue
+    // confirmando n8n, que además avisa al cliente.
+    if (body.estado_pago === 'aprobado' && reserva.estado_reserva === 'pendiente') {
+      const { data: cliente } = await supabase
+        .from('cliente')
+        .select('chat_id')
+        .eq('id_cliente', reserva.id_cliente)
+        .single();
+
+      if (cliente && !cliente.chat_id) {
+        const { error: confirmarError } = await supabase
+          .from('reserva')
+          .update({ estado_reserva: 'confirmada', fecha_expiracion_pago: null })
+          .eq('id_reserva', reserva.id_reserva)
+          .eq('estado_reserva', 'pendiente');
+
+        await logSystemEvent({
+          level: confirmarError ? 'error' : 'info',
+          source: 'pagos-external',
+          event: confirmarError ? 'RESERVA_AUTOCONFIRM_ERROR' : 'RESERVA_AUTOCONFIRMED',
+          message: confirmarError
+            ? `No se pudo confirmar la reserva pagada: ${confirmarError.message}`
+            : 'Reserva sin WhatsApp confirmada al aprobarse el pago',
+          requestId,
+          metadata: meta,
+        });
+      }
+    }
 
     // Dinero acreditado sobre una reserva ya cancelada: requiere revisión manual.
     if (body.estado_pago === 'aprobado' && reserva.estado_reserva === 'cancelada') {
