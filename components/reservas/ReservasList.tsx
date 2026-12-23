@@ -13,12 +13,14 @@ import {
   PencilIcon,
   TrashIcon,
   CheckCircleIcon,
-  XCircleIcon
+  XCircleIcon,
+  LinkIcon
 } from '@heroicons/react/24/outline';
 
 interface ReservasListProps {
   reservas: Reserva[];
   onEdit: (reserva: Reserva) => void;
+  onLinkPago: (id: number) => void;
   onDelete: (id: number) => void;
   onCambiarEstado: (id: number, estado: string, opciones?: OpcionesCancelacionReserva) => void;
   puedeEliminar: boolean;
@@ -29,6 +31,7 @@ interface ReservasListProps {
 export const ReservasList = ({
   reservas,
   onEdit,
+  onLinkPago,
   onDelete,
   onCambiarEstado,
   puedeEliminar,
@@ -210,6 +213,20 @@ export const ReservasList = ({
     >
       <EyeIcon className="h-5 w-5" />
     </button>
+
+    {/* Link de pago - pendientes que todavía están dentro del plazo */}
+    {reserva.estado_reserva === 'pendiente' &&
+      Number(reserva.costo_reserva) > 0 &&
+      reserva.fecha_expiracion_pago != null &&
+      new Date(reserva.fecha_expiracion_pago).getTime() > Date.now() && (
+        <button
+          onClick={() => onLinkPago(reserva.id_reserva)}
+          className="text-green-600 hover:text-green-900"
+          title="Link de pago"
+        >
+          <LinkIcon className="h-5 w-5" />
+        </button>
+      )}
 
     {/* Editar - pendientes; confirmadas/canceladas con pago (o gratis: voucher/100%) solo ADMIN/GERENCIA.
         Las reservas por turno (salones/quinchos) no se editan: se cancelan y se crean de nuevo. */}

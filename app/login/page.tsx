@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { createClientComponentClient } from '@supabase/auth-helpers-nextjs';
 
@@ -112,12 +113,12 @@ export default function LoginPage() {
                   Recordarme
                 </label>
               </div>
-              <button
-                type="button"
+              <Link
+                href="/olvide-contrasena"
                 className="text-sm font-medium text-blue-600 hover:text-blue-500"
               >
                 ¿Olvidaste tu contraseña?
-              </button>
+              </Link>
             </div>
             <button
               type="submit"

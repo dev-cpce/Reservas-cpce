@@ -18,9 +18,11 @@ import {
 } from '@/app/api/reservas/actions';
 import { buscarClientes } from '@/app/api/clientes/actions';
 
+import FormaCobro, { type MedioCobro } from './FormaCobro';
+
 interface Props {
   clientes: Cliente[];
-  onCreada: (reserva: ReservaTurnoCreada) => Promise<void> | void;
+  onCreada: (reserva: ReservaTurnoCreada, medioCobro: MedioCobro) => Promise<void> | void;
   onCancel: () => void;
 }
 
@@ -60,6 +62,7 @@ export default function ReservaTurnoForm({ clientes, onCreada, onCancel }: Props
   const [error, setError] = useState('');
   const [cargando, setCargando] = useState(false);
   const [guardando, setGuardando] = useState(false);
+  const [medioCobro, setMedioCobro] = useState<MedioCobro>('link');
 
   useEffect(() => {
     obtenerCategoriasTurno()
@@ -181,7 +184,7 @@ export default function ReservaTurnoForm({ clientes, onCreada, onCancel }: Props
         setError(resultado.message);
         return;
       }
-      await onCreada(resultado.data);
+      await onCreada(resultado.data, medioCobro);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo crear la reserva.');
     } finally {
@@ -399,13 +402,12 @@ export default function ReservaTurnoForm({ clientes, onCreada, onCancel }: Props
                     <span>{dinero(precio.monto_a_pagar)}</span>
                   </div>
                 )}
-                <p className="mt-1 text-xs text-gray-500">
-                  La reserva queda pendiente de pago por 10 minutos y bloquea la unidad durante ese tiempo.
-                </p>
               </>
             )}
           </div>
         )}
+
+        {precio?.monto_a_pagar !== 0 && <FormaCobro valor={medioCobro} onChange={setMedioCobro} />}
 
         <div className="flex justify-end gap-3">
           <button

@@ -10,11 +10,13 @@ import {
 } from '@/app/api/clientes/actions';
 import { DURACIONES_VALIDAS_MINUTOS, esDuracionValida, calcularHoraFinPorDuracion, haySolapamientoDeHorarios, horaAMinutos, puntoRelativoA } from '@/lib/recursoDisponibilidad';
 
+import FormaCobro, { type MedioCobro } from './FormaCobro';
+
 interface ReservaFormProps {
   reserva?: Reserva;
   clientes: Cliente[];
   recursos: Recurso[];
-  onSubmit: (data: NuevaReservaRecursoInput) => Promise<void>;
+  onSubmit: (data: NuevaReservaRecursoInput, medioCobro: MedioCobro) => Promise<void>;
   onCancel: () => void;
   isSubmitting: boolean;
   onClienteCreado?: (cliente: Cliente) => void;
@@ -154,6 +156,7 @@ useEffect(() => {
   };
 
   const [error, setError] = useState<string>('');
+  const [medioCobro, setMedioCobro] = useState<MedioCobro>('link');
   const [horariosOcupados, setHorariosOcupados] = useState<string[]>([]);
   const [horariosBloqueados, setHorariosBloqueados] = useState<string[]>([]);
   const [horarioRecurso, setHorarioRecurso] = useState<{ hora_apertura: string; hora_cierre: string } | null>(null);
@@ -355,7 +358,7 @@ useEffect(() => {
         fecha_reserva: fecha,
         hora_inicio: horaInicio,
         duracion_minutos: duracionMinutos
-      });
+      }, medioCobro);
     } catch (err) {
       if (err instanceof Error) {
         setError(err.message);
@@ -811,6 +814,13 @@ useEffect(() => {
                 <p className="text-xs text-blue-700">Seleccioná cliente, recurso y horario para ver el precio.</p>
               )}
             </div>
+          </div>
+        )}
+
+        {/* Solo al crear: una reserva sin costo no tiene nada que cobrar */}
+        {!reserva && !tieneVoucher && precio?.costo_final !== 0 && (
+          <div className="mt-6">
+            <FormaCobro valor={medioCobro} onChange={setMedioCobro} />
           </div>
         )}
 
