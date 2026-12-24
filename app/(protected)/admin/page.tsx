@@ -1,6 +1,6 @@
 import { redirect } from 'next/navigation';
 
-import MonitoreoPanel from '@/components/admin/MonitoreoPanel';
+import AdminTabs from '@/components/admin/AdminTabs';
 import { esAdmin } from '@/lib/auth/requerirAdmin';
 
 export const dynamic = 'force-dynamic';
@@ -10,5 +10,5 @@ export default async function AdminPage() {
     redirect('/dashboard');
   }
 
-  return <MonitoreoPanel />;
+  return <AdminTabs />;
 }
