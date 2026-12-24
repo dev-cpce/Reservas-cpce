@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
+import { crearClienteWsp } from '@/lib/supabaseWsp';
 import { ApiResponse } from '@/types/api';
 import { logSystemEvent } from '@/lib/logger';
 import { validarApiKeyN8n } from '@/lib/auth/apiKeyN8n';
@@ -17,7 +17,7 @@ function getSupabaseClient() {
     throw new Error('Faltan variables de entorno de Supabase');
   }
 
-  return createClient(url, key);
+  return crearClienteWsp(url, key);
 }
 
 function validateApiKey(request: NextRequest) {

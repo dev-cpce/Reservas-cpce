@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
+import { crearClienteWsp } from '@/lib/supabaseWsp';
 import {
   ApiResponse,
   VerificarClienteRequest,
@@ -16,7 +16,7 @@ function getSupabaseClient() {
     throw new Error('Missing Supabase environment variables');
   }
 
-  return createClient(supabaseUrl, supabaseKey);
+  return crearClienteWsp(supabaseUrl, supabaseKey);
 }
 
 function validateApiKey(request: NextRequest): boolean {
