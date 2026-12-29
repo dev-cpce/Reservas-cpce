@@ -181,6 +181,9 @@ export interface RecordatorioDisponibilidad {
   chat_id: string;
   fecha: string | null;
   ultimo_mensaje_bot_at: string;
+  // disponibilidad (Pádel) o disponibilidad_turno (salones y quinchos).
+  tipo?: string | null;
+  categoria?: string | null;
 }
 
 export interface RecordatoriosDisponibilidadResponse {

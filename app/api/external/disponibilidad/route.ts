@@ -808,6 +808,7 @@ export async function GET(
           categoria: categoriaParam,
           fecha: searchParams.get('fecha') || obtenerFechaHoraArgentina().fecha,
           chatId: searchParams.get('chat_id'),
+          semanaCompleta: searchParams.get('semana') === '1',
         }
       );
 
@@ -1014,6 +1015,7 @@ export async function POST(
           categoria: body.categoria,
           fecha: body.fecha || obtenerFechaHoraArgentina().fecha,
           chatId: body.chat_id,
+          semanaCompleta: body.semana === true,
         }
       );
 

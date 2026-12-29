@@ -157,7 +157,8 @@ export async function GET(request: NextRequest) {
     categoria,
     turno,
     adicionales,
-    updated_at
+    updated_at,
+      cambio_propuesto
     `
     )
       .eq("chat_id", chatId)
@@ -311,6 +312,9 @@ export async function POST(request: NextRequest) {
           categoria: contextoTurno.categoria,
           turno: contextoTurno.turno,
           adicionales: contextoTurno.adicionales,
+
+          // Un cambio ofrecido solo vale para la respuesta inmediata.
+          cambio_propuesto: null,
 
           updated_at: new Date().toISOString(),
         },
