@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { crearClienteWsp } from '@/lib/supabaseWsp';
 import { logSystemEvent } from "@/lib/logger";
-import { decidirAvisoDePago } from "@/lib/cobro";
+import { conceptosEquivalentes, decidirAvisoDePago } from "@/lib/cobro";
 import { validarApiKeyN8n } from "@/lib/auth/apiKeyN8n";
 import { 
   ApiResponse, 
@@ -72,6 +72,7 @@ export async function POST(request: NextRequest) {
       monto: body.monto,
       estado_pago_nuevo: body.estado_pago,
       mp_id: body.mp_id ?? null,
+      concepto: body.concepto ?? null,
     };
     
     // Validar campos requeridos
@@ -82,6 +83,10 @@ export async function POST(request: NextRequest) {
     // Validar estados válidos
     if (!['aprobado', 'pendiente', 'cancelado', 'desconocido'].includes(body.estado_pago)) {
       return fallar(400, "estado_pago debe ser: aprobado, pendiente, cancelado o desconocido");
+    }
+
+    if (body.concepto && !['sena', 'saldo', 'total'].includes(body.concepto)) {
+      return fallar(400, "concepto debe ser: sena, saldo o total");
     }
 
     const supabase = getSupabaseClient();
@@ -105,12 +110,13 @@ export async function POST(request: NextRequest) {
     let estadoPagoAnterior: string | null = null;
 
     // Un pago aprobado no se pisa con otro (segundo link pagado o intento rechazado posterior).
+    // La seña y el saldo son pagos distintos: solo compiten los del mismo concepto.
+    const conceptos = conceptosEquivalentes(body.concepto);
     const { data: aprobados, error: aprobadoError } = await supabase
       .from('pago')
-      .select('id_pago, id_reserva, monto, estado_pago, mp_id, fecha_pago')
+      .select('id_pago, id_reserva, monto, estado_pago, mp_id, fecha_pago, concepto')
       .eq('id_reserva', body.id_reserva)
-      .eq('estado_pago', 'aprobado')
-      .limit(1);
+      .eq('estado_pago', 'aprobado');
 
     if (aprobadoError) {
       return fallar(500, "Error al consultar el pago en la base de datos", {
@@ -118,7 +124,11 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    const aprobado = aprobados?.[0] ?? null;
+    // Un aviso sobre un pago ya registrado (mismo mp_id) manda sobre el concepto.
+    const aprobado =
+      aprobados?.find((p) => body.mp_id && String(p.mp_id) === String(body.mp_id)) ??
+      aprobados?.find((p) => conceptos.includes(p.concepto)) ??
+      null;
     const decision = decidirAvisoDePago(aprobado, body);
 
     if (decision !== 'registrar') {
@@ -185,12 +195,14 @@ export async function POST(request: NextRequest) {
 
     // Si no hay pago existente, crear uno nuevo
     if (!pago) {
-      // También verificar si ya existe un pago para esta reserva (sin mp_id)
+      // También verificar si ya existe un pago de este concepto para la reserva
       const { data: pagoReserva, error: buscarReservaError } = await supabase
         .from('pago')
         .select('id_pago, estado_pago')
         .eq('id_reserva', body.id_reserva)
-        .single();
+        .in('concepto', conceptos)
+        .limit(1)
+        .maybeSingle();
 
       if (pagoReserva && !buscarReservaError) {
         estadoPagoAnterior = pagoReserva.estado_pago;
@@ -203,7 +215,7 @@ export async function POST(request: NextRequest) {
             estado_pago: body.estado_pago,
             mp_id: body.mp_id || null
           })
-          .eq('id_reserva', body.id_reserva)
+          .eq('id_pago', pagoReserva.id_pago)
           .select(`
             id_pago,
             id_reserva,
@@ -230,7 +242,9 @@ export async function POST(request: NextRequest) {
             id_reserva: body.id_reserva,
             monto: body.monto,
             estado_pago: body.estado_pago,
-            mp_id: body.mp_id || null
+            mp_id: body.mp_id || null,
+            // Sin concepto lo completa la base según la reserva.
+            ...(body.concepto ? { concepto: body.concepto } : {})
           })
           .select(`
             id_pago,
@@ -310,9 +324,12 @@ export async function POST(request: NextRequest) {
       });
     }
 
+    // n8n avisa "salón confirmado" solo la primera vez: Mercado Pago repite sus notificaciones.
+    const recienAprobado = body.estado_pago === 'aprobado' && estadoPagoAnterior !== 'aprobado';
+
     return jsonResponse(200, {
       success: true,
-      data: pago,
+      data: { ...pago, recien_aprobado: recienAprobado },
       message: message
     });
 

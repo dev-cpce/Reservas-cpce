@@ -17,6 +17,7 @@ import {
   obtenerDisponibilidadTurnos,
 } from '@/app/api/reservas/actions';
 import { buscarClientes } from '@/app/api/clientes/actions';
+import { correspondeCobrarTotal } from '@/lib/cobro';
 
 import FormaCobro, { type MedioCobro } from './FormaCobro';
 
@@ -149,7 +150,11 @@ export default function ReservaTurnoForm({ clientes, onCreada, onCancel }: Props
     calcularPrecioTurno(cliente.id_cliente, categoria, fecha, adicionalesSolicitados)
       .then((r) => {
         if (!vigente) return;
-        if (r.ok) setPrecio(r.data);
+        // Con menos de 72 h se cobra el total en lugar de la seña (igual que al crear).
+        const inicio = disponibilidad?.turnos.find((t) => t.id_turno === idTurno)?.hora_inicio;
+        if (r.ok && r.data.es_sena && inicio && correspondeCobrarTotal(fecha, inicio)) {
+          setPrecio({ ...r.data, es_sena: false, monto_a_pagar: r.data.costo_final, saldo: 0 });
+        } else if (r.ok) setPrecio(r.data);
         else setErrorPrecio(r.message);
       })
       .catch((e) => vigente && setErrorPrecio(e instanceof Error ? e.message : 'No se pudo calcular el precio.'));
@@ -157,7 +162,7 @@ export default function ReservaTurnoForm({ clientes, onCreada, onCancel }: Props
     return () => {
       vigente = false;
     };
-  }, [cliente, categoria, fecha, idTurno, adicionalesSolicitados]);
+  }, [cliente, categoria, fecha, idTurno, adicionalesSolicitados, disponibilidad]);
 
   const categoriaActual = categorias.find((c) => c.codigo === categoria);
 

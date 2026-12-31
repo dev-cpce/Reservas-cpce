@@ -23,6 +23,7 @@ export const ESPACIOS: { valor: Espacio; etiqueta: string }[] = [
 ];
 
 export interface ReservaFiltrable {
+  senada?: boolean;
   id_reserva: number;
   fecha_reserva?: string;
   fecha?: string;
@@ -98,7 +99,7 @@ export function filtrarReservas<T extends ReservaFiltrable>(
       return (
         fecha >= rango.desde &&
         fecha <= rango.hasta &&
-        (estado === 'todos' || r.estado_reserva === estado) &&
+        (estado === 'todos' || (r.senada ? 'senada' : r.estado_reserva) === estado) &&
         coincideEspacio(r, espacio)
       );
     })

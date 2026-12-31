@@ -155,6 +155,7 @@ export function FiltrosReservas({ valor, onChange, hoy, rango }: FiltrosReservas
         >
           <option value="todos">Todos los estados</option>
           <option value="pendiente">Pendiente</option>
+          <option value="senada">Señada (debe saldo)</option>
           <option value="confirmada">Confirmada</option>
           <option value="cancelada">Cancelada</option>
         </select>

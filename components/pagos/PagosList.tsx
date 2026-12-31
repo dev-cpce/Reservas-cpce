@@ -142,6 +142,8 @@ export default function PagosList({
                     <div className="flex items-center space-x-3">
                       <p className="text-sm font-medium text-gray-900">
                         Pago #{pago.id_pago}
+                        {pago.concepto === 'sena' && ' · Seña'}
+                        {pago.concepto === 'saldo' && ' · Saldo'}
                       </p>
 
                       <span

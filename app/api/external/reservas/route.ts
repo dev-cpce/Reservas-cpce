@@ -9,6 +9,7 @@ import {
   esSolicitudPorTurno,
 } from '@/lib/externo/turnos';
 import { clienteParaCambio, evaluarCambio } from '@/lib/externo/cambio';
+import { aplicarCobroTotal } from '@/lib/cobroServidor';
 
 function getSupabaseClient() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -242,6 +243,20 @@ export async function GET(request: NextRequest) {
       adicionales = adicionalesData ?? [];
     }
 
+    const { data: pagosAprobados, error: pagosError } = await supabase
+      .from('pago')
+      .select('monto')
+      .eq('id_reserva', idReserva)
+      .eq('estado_pago', 'aprobado');
+
+    if (pagosError) {
+      return jsonResponse(500, {
+        success: false,
+        error: `Error al buscar los pagos de la reserva: ${pagosError.message}`,
+      });
+    }
+    const pagado = (pagosAprobados ?? []).reduce((suma, p) => suma + Number(p.monto), 0);
+
     // --------------------------------------------------------
     // 5. Respuesta
     // --------------------------------------------------------
@@ -250,9 +265,10 @@ export async function GET(request: NextRequest) {
       success: true,
       data: {
         ...reserva,
-        // costo_reserva = lo cobrado online (seña o total); saldo = lo que se abona en el predio.
+        // costo_reserva = pago inicial (seña o total); saldo = lo que todavía falta cobrar.
         saldo: Math.max(
-          Number(reserva.precio_total ?? reserva.costo_reserva) - Number(reserva.costo_reserva),
+          Number(reserva.precio_total ?? reserva.costo_reserva) -
+            Math.max(Number(reserva.costo_reserva), pagado),
           0
         ),
         turno,
@@ -365,7 +381,21 @@ export async function POST(request: NextRequest) {
           await logSystemEvent({ ...evento, source: 'reservas-external', requestId });
         }
       );
-      return responderCambio(resultadoTurno.status, resultadoTurno.body, reemplazaId);
+      const creada = resultadoTurno.body;
+      if (creada.success) {
+        const datos = creada.data as Parameters<typeof aplicarCobroTotal>[1] & {
+          fecha_reserva: string;
+          turno: { hora_inicio: string };
+          monto_a_pagar: unknown;
+        };
+        const ajustada = await aplicarCobroTotal(
+          getSupabaseClient(),
+          { ...datos, hora_inicio: datos.turno.hora_inicio },
+          datos.fecha_reserva
+        );
+        creada.data = { ...ajustada, monto_a_pagar: ajustada.costo_reserva ?? datos.monto_a_pagar };
+      }
+      return responderCambio(resultadoTurno.status, creada, reemplazaId);
     }
 
     // --------------------------------------------------------

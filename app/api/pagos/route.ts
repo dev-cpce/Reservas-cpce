@@ -36,7 +36,8 @@ export async function GET() {
         monto,
         estado_pago,
         mp_id,
-        fecha_pago
+        fecha_pago,
+        concepto
       `)
       .order('fecha_pago', { ascending: false });
 

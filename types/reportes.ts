@@ -72,7 +72,20 @@ export interface DetallePagoAprobadoReporte {
   recurso_nombre: string;
   cliente_nombre: string;
   estado_reserva: string;
+  tipo: 'Seña' | 'Saldo' | 'Total';
   monto: number;
+}
+
+export interface SenaSaldoReporte {
+  id_reserva: number;
+  fecha_reserva: string;
+  recurso_nombre: string;
+  cliente_nombre: string;
+  estado_reserva: string;
+  total: number;
+  sena: number;
+  saldo: number;
+  pendiente: number | null;
 }
 
 export interface DetalleCancelacionReporte {
@@ -132,6 +145,8 @@ export interface ReporteCompleto {
   ingresosPorEstadoPago: IngresoPorEstadoPagoReporte[];
   ingresosPorRecurso: IngresoPorRecursoReporte[];
   detallePagosAprobados: DetallePagoAprobadoReporte[];
+  ingresosPorConcepto: { sena: number; saldo: number; completo: number };
+  senasYSaldos: SenaSaldoReporte[];
   cancelaciones: CancelacionesReporte;
   bloqueos: BloqueoReporte[];
   ocupacion: OcupacionRecursoReporte[];

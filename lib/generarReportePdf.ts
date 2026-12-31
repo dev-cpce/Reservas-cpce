@@ -676,6 +676,62 @@ export function generarReportePdf(
 
     agregarSubtitulo(
       doc,
+      'Ingresos por tipo de pago'
+    );
+
+    agregarTabla(
+      doc,
+      ['Tipo', 'Monto'],
+      [
+        ['Señas', formatearMoneda(reporte.ingresosPorConcepto.sena)],
+        ['Saldos', formatearMoneda(reporte.ingresosPorConcepto.saldo)],
+        ['Pagos completos', formatearMoneda(reporte.ingresosPorConcepto.completo)],
+      ],
+      {
+        columnStyles: {
+          0: { cellWidth: 110 },
+          1: { cellWidth: 70, halign: 'right' },
+        },
+      }
+    );
+
+    agregarSubtitulo(
+      doc,
+      'Señas y saldos por reserva'
+    );
+
+    agregarTabla(
+      doc,
+      ['Reserva', 'Fecha', 'Recurso', 'Cliente', 'Estado', 'Total', 'Seña', 'Saldo', 'Pendiente'],
+      reporte.senasYSaldos.map((s) => [
+        s.id_reserva,
+        s.fecha_reserva.split('-').reverse().join('-'),
+        s.recurso_nombre,
+        s.cliente_nombre,
+        s.estado_reserva,
+        formatearMoneda(s.total),
+        formatearMoneda(s.sena),
+        formatearMoneda(s.saldo),
+        s.pendiente == null ? 'No se cobra' : formatearMoneda(s.pendiente),
+      ]),
+      {
+        fontSize: 7,
+        columnStyles: {
+          0: { cellWidth: 13, halign: 'center' },
+          1: { cellWidth: 18 },
+          2: { cellWidth: 20 },
+          3: { cellWidth: 29 },
+          4: { cellWidth: 20 },
+          5: { cellWidth: 20, halign: 'right' },
+          6: { cellWidth: 20, halign: 'right' },
+          7: { cellWidth: 20, halign: 'right' },
+          8: { cellWidth: 20, halign: 'right' },
+        },
+      }
+    );
+
+    agregarSubtitulo(
+      doc,
       'Ingresos por estado de pago'
     );
 
@@ -754,6 +810,7 @@ export function generarReportePdf(
         'Horario',
         'Recurso',
         'Cliente',
+        'Tipo',
         'Monto',
       ],
       reporte.detallePagosAprobados.map((p) => [
@@ -764,6 +821,7 @@ export function generarReportePdf(
         `${p.hora_inicio} - ${p.hora_fin}`,
         p.recurso_nombre,
         p.cliente_nombre,
+        p.tipo,
         formatearMoneda(p.monto),
       ]),
       {
@@ -775,8 +833,9 @@ export function generarReportePdf(
           3: { cellWidth: 19 },
           4: { cellWidth: 22 },
           5: { cellWidth: 17 },
-          6: { cellWidth: 44 },
-          7: { cellWidth: 20, halign: 'right' },
+          6: { cellWidth: 32 },
+          7: { cellWidth: 12 },
+          8: { cellWidth: 20, halign: 'right' },
         },
       }
     );

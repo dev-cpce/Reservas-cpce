@@ -7,12 +7,17 @@ import { es } from 'date-fns/locale';
 import { ReservaDetailsModal } from './ReservaDetailsModal';
 import { TiempoRestante } from './TiempoRestante';
 import { FiltrosReservas, FiltrosValor } from './FiltrosReservas';
+import Link from 'next/link';
+import { alertaSaldo } from '@/lib/cobro';
 import { fechaDe, filtrarReservas, ordenarRango, rangoDePeriodo } from '@/lib/reservas-filtros';
 import { 
   EyeIcon,
   PencilIcon,
   TrashIcon,
-  CheckCircleIcon,
+  BanknotesIcon, CheckCircleIcon,
+  ChatBubbleLeftRightIcon,
+  ExclamationTriangleIcon,
+  LockOpenIcon,
   XCircleIcon,
   LinkIcon
 } from '@heroicons/react/24/outline';
@@ -26,6 +31,8 @@ interface ReservasListProps {
   puedeEliminar: boolean;
   puedeCancelar: boolean;
   puedeReasignar?: boolean;
+  puedeCobrarSaldo?: boolean;
+  onCobrarSaldo: (idReserva: number, saldo: number) => void;
 }
 
 export const ReservasList = ({
@@ -36,7 +43,9 @@ export const ReservasList = ({
   onCambiarEstado,
   puedeEliminar,
   puedeCancelar,
-  puedeReasignar = false
+  puedeReasignar = false,
+  puedeCobrarSaldo = false,
+  onCobrarSaldo
 }: ReservasListProps) => {
   const [reservaSeleccionada, setReservaSeleccionada] = useState<Reserva | null>(null);
   const [modalAbierto, setModalAbierto] = useState(false);
@@ -76,6 +85,7 @@ export const ReservasList = ({
     switch (estado) {
       case 'pendiente': return 'bg-yellow-100 text-yellow-800';
       case 'confirmada': return 'bg-blue-100 text-blue-800';
+      case 'señada': return 'bg-orange-100 text-orange-800';
       case 'completada': return 'bg-green-100 text-green-800';
       case 'cancelada': return 'bg-red-100 text-red-800';
       default: return 'bg-gray-100 text-gray-800';
@@ -85,8 +95,26 @@ export const ReservasList = ({
   const rango = filtros.periodo === 'rango'
     ? ordenarRango({ desde: filtros.desde, hasta: filtros.hasta })
     : rangoDePeriodo(filtros.periodo, filtros.fecha);
-  const reservasFiltradas = filtrarReservas(reservas, { rango, espacio: filtros.espacio, estado: filtros.estado });
-  const variosDias = rango.desde !== rango.hasta;
+  // Señadas que administración tiene que revisar, de cualquier fecha (no solo la filtrada).
+  const [soloAlertas, setSoloAlertas] = useState(false);
+  const conAlerta = reservas
+    .filter((r) => alertaSaldo(r))
+    .sort((a, b) => `${a.fecha_reserva} ${a.hora_inicio}`.localeCompare(`${b.fecha_reserva} ${b.hora_inicio}`));
+  const viendoAlertas = soloAlertas && conAlerta.length > 0;
+  const reservasFiltradas = viendoAlertas
+    ? conAlerta
+    : filtrarReservas(reservas, { rango, espacio: filtros.espacio, estado: filtros.estado });
+  const variosDias = viendoAlertas || rango.desde !== rango.hasta;
+
+  const liberar = (reserva: Reserva) => {
+    const cliente = reserva.cliente ? `${reserva.cliente.nombre} ${reserva.cliente.apellido}` : 'el cliente';
+    if (!window.confirm(
+      `¿Liberar el turno de la reserva #${reserva.id_reserva} de ${cliente}?\n\n` +
+      'Queda cancelada y el turno vuelve a estar disponible. La seña no se reembolsa. ' +
+      'El cliente no recibe un aviso automático.'
+    )) return;
+    onCambiarEstado(reserva.id_reserva, 'cancelada', { liberarSenada: true, motivo: 'saldo_impago' });
+  };
 
   const formatearDia = (fechaStr: string) => {
     const texto = format(parseISO(fechaStr), "EEEE dd/MM", { locale: es });
@@ -102,6 +130,28 @@ export const ReservasList = ({
         rango={rango}
       />
       
+      {conAlerta.length > 0 && (
+        <div role="alert" className="mx-4 mb-4 flex flex-wrap items-center gap-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-amber-900">
+          <ExclamationTriangleIcon className="h-6 w-6 shrink-0" />
+          <div className="flex-1 text-sm">
+            <p className="font-semibold">
+              {conAlerta.length === 1
+                ? '1 reserva señada sin abonar el saldo'
+                : `${conAlerta.length} reservas señadas sin abonar el saldo`}
+            </p>
+            <p>Contactá al cliente y decidí qué hacer.</p>
+          </div>
+          <button
+            type="button"
+            aria-pressed={viendoAlertas}
+            onClick={() => setSoloAlertas(!viendoAlertas)}
+            className="rounded-lg border border-amber-400 bg-white px-3 py-1.5 text-sm font-medium hover:bg-amber-100"
+          >
+            {viendoAlertas ? 'Volver a la lista' : 'Ver solo estas'}
+          </button>
+        </div>
+      )}
+
       {/* Tabla de reservas */}
       <div className="overflow-x-auto">
         <table className="min-w-full divide-y divide-gray-200">
@@ -129,7 +179,9 @@ export const ReservasList = ({
                 </td>
               </tr>
             ) : (
-              reservasFiltradas.map((reserva, indice) => (
+              reservasFiltradas.map((reserva, indice) => {
+                const alerta = alertaSaldo(reserva);
+                return (
                 <Fragment key={reserva.id_reserva}>
                 {/* Separador por día cuando el período abarca más de uno */}
                 {variosDias && (indice === 0 || fechaDe(reservasFiltradas[indice - 1]) !== fechaDe(reserva)) && (
@@ -139,7 +191,7 @@ export const ReservasList = ({
                     </th>
                   </tr>
                 )}
-                <tr className="hover:bg-gray-50">
+                <tr className={alerta ? 'bg-amber-50 hover:bg-amber-100' : 'hover:bg-gray-50'}>
                   <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
                     #{reserva.id_reserva}
                   </td>
@@ -173,6 +225,11 @@ export const ReservasList = ({
                     {reserva.precio_total != null && Number(reserva.precio_total) > Number(reserva.costo_reserva) && (
                       <span className="block text-xs text-gray-500">
                         Seña · total ${Number(reserva.precio_total).toFixed(2)}
+                        {reserva.senada && (
+                          <span className="block text-orange-700">
+                            Saldo ${Number(reserva.saldo_pendiente).toFixed(2)}
+                          </span>
+                        )}
                       </span>
                     )}
                     {reserva.id_voucher != null ? (
@@ -187,9 +244,17 @@ export const ReservasList = ({
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap">
                     <div className="flex flex-col items-start space-y-2">
-                      <span className={`px-2 inline-flex text-xs leading-5 font-semibold rounded-full ${getEstadoClass(reserva.estado_reserva)}`}>
-                        {reserva.estado_reserva.charAt(0).toUpperCase() + reserva.estado_reserva.slice(1)}
+                      <span className={`px-2 inline-flex text-xs leading-5 font-semibold rounded-full ${getEstadoClass(reserva.senada ? 'señada' : reserva.estado_reserva)}`}>
+                        {reserva.senada ? 'Señada' : reserva.estado_reserva.charAt(0).toUpperCase() + reserva.estado_reserva.slice(1)}
                       </span>
+                      {alerta && (
+                        <span className="text-xs text-amber-800">
+                          {alerta.recordada ? 'Recordatorio enviado, sin pago' : 'Sin recordatorio enviado'}
+                          <span className="block font-semibold">
+                            {alerta.horas < 0 ? 'La fecha ya pasó' : alerta.horas < 1 ? 'Empieza en menos de 1 h' : `Faltan ${alerta.horas} h`}
+                          </span>
+                        </span>
+                      )}
                       <TiempoRestante 
                         idReserva={reserva.id_reserva}
                         estadoReserva={reserva.estado_reserva}
@@ -227,6 +292,48 @@ export const ReservasList = ({
           <LinkIcon className="h-5 w-5" />
         </button>
       )}
+
+    {/* Link de pago del saldo */}
+    {reserva.senada && (
+      <button
+        onClick={() => onLinkPago(reserva.id_reserva)}
+        className="text-green-600 hover:text-green-900"
+        title="Link de pago del saldo"
+      >
+        <LinkIcon className="h-5 w-5" />
+      </button>
+    )}
+
+    {/* Cobrar en efectivo el saldo de una señada */}
+    {reserva.senada && puedeCobrarSaldo && (
+      <button
+        onClick={() => onCobrarSaldo(reserva.id_reserva, Number(reserva.saldo_pendiente))}
+        className="text-orange-600 hover:text-orange-900"
+        title="Cobrar saldo en efectivo"
+      >
+        <BanknotesIcon className="h-5 w-5" />
+      </button>
+    )}
+
+    {/* Señada impaga: abrir el chat o liberar el turno */}
+    {alerta && (
+      <Link
+        href={`/mensajes?cliente=${reserva.id_cliente}`}
+        className="text-gray-600 hover:text-gray-900"
+        title="Abrir chat del cliente"
+      >
+        <ChatBubbleLeftRightIcon className="h-5 w-5" />
+      </Link>
+    )}
+    {alerta && puedeCancelar && (
+      <button
+        onClick={() => liberar(reserva)}
+        className="text-red-600 hover:text-red-900"
+        title="Liberar turno (no abonó el saldo)"
+      >
+        <LockOpenIcon className="h-5 w-5" />
+      </button>
+    )}
 
     {/* Editar - pendientes; confirmadas/canceladas con pago (o gratis: voucher/100%) solo ADMIN/GERENCIA.
         Las reservas por turno (salones/quinchos) no se editan: se cancelan y se crean de nuevo. */}
@@ -317,7 +424,8 @@ export const ReservasList = ({
 </td>
                 </tr>
                 </Fragment>
-              ))
+              );
+              })
             )}
           </tbody>
         </table>

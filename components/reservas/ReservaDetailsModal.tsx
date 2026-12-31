@@ -130,11 +130,11 @@ export const ReservaDetailsModal = ({
                     <div className="flex justify-between items-center mb-4">
                       <h4 className="font-medium text-gray-900">Información General</h4>
                       <span
-                        className={`px-3 py-1 inline-flex text-xs leading-5 font-semibold rounded-full ${getEstadoClase(
-                          reserva.estado_reserva
-                        )}`}
+                        className={`px-3 py-1 inline-flex text-xs leading-5 font-semibold rounded-full ${
+                          reserva.senada ? 'bg-orange-100 text-orange-800' : getEstadoClase(reserva.estado_reserva)
+                        }`}
                       >
-                        {reserva.estado_reserva.charAt(0).toUpperCase() + reserva.estado_reserva.slice(1)}
+                        {reserva.senada ? 'Señada' : reserva.estado_reserva.charAt(0).toUpperCase() + reserva.estado_reserva.slice(1)}
                       </span>
                     </div>
                     <div className="bg-gray-50 rounded-lg p-4">
@@ -221,9 +221,13 @@ export const ReservaDetailsModal = ({
                             <span className="text-lg font-bold text-blue-700">${Number(reserva.costo_reserva || 0).toFixed(2)}</span>
                           </div>
                           <div className="flex justify-between items-center">
-                            <span className="text-sm text-gray-500">Saldo a abonar en el predio:</span>
+                            <span className="text-sm text-gray-500">Pagado:</span>
+                            <span className="text-sm">${Number(reserva.monto_pagado ?? 0).toFixed(2)}</span>
+                          </div>
+                          <div className="flex justify-between items-center">
+                            <span className="text-sm text-gray-500">Saldo pendiente:</span>
                             <span className="text-sm font-semibold">
-                              ${(Number(reserva.precio_total) - Number(reserva.costo_reserva || 0)).toFixed(2)}
+                              ${Number(reserva.saldo_pendiente ?? 0).toFixed(2)}
                             </span>
                           </div>
                         </>

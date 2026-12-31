@@ -28,6 +28,8 @@ import {
   horaAMinutos,
   puntoRelativoA
 } from '@/lib/recursoDisponibilidad';
+import { estaSenada, saldoPendiente } from '@/lib/cobro';
+import { aplicarCobroTotal, totalAprobado } from '@/lib/cobroServidor';
 import type { TurnoEstadoDashboard } from '@/types/dashboard';
 import { tienePermisoUsuario } from '@/lib/auth/tienePermisoUsuario';
 import { obtenerPerfil } from '@/lib/auth/obtenerPerfil';
@@ -162,14 +164,18 @@ export async function obtenerReservas() {
     const { clientes, recursos } = await cargarRelacionesReservas(supabase, filas);
 
     const idsConPago = new Set<number>();
+    const pagadoPorReserva = new Map<number, number>();
     const idsReservas = filas.map(r => r.id_reserva);
     if (idsReservas.length > 0) {
       const { data: pagos } = await supabase
         .from('pago')
-        .select('id_reserva')
+        .select('id_reserva, monto')
         .eq('estado_pago', 'aprobado')
         .in('id_reserva', idsReservas);
-      (pagos ?? []).forEach(p => idsConPago.add(p.id_reserva));
+      (pagos ?? []).forEach(p => {
+        idsConPago.add(p.id_reserva);
+        pagadoPorReserva.set(p.id_reserva, (pagadoPorReserva.get(p.id_reserva) ?? 0) + Number(p.monto));
+      });
     }
 
     // Turno y adicionales de las reservas por turno (salones y quinchos).
@@ -219,6 +225,9 @@ export async function obtenerReservas() {
       ...reserva,
       categoria_codigo: categoriaPorRecurso.get(reserva.id_recurso) ?? null,
       tiene_pago_aprobado: idsConPago.has(reserva.id_reserva),
+      monto_pagado: pagadoPorReserva.get(reserva.id_reserva) ?? 0,
+      saldo_pendiente: saldoPendiente(reserva, pagadoPorReserva.get(reserva.id_reserva) ?? 0),
+      senada: estaSenada(reserva, pagadoPorReserva.get(reserva.id_reserva) ?? 0),
       cliente: clientes.get(reserva.id_cliente) || null,
       recurso: recursos.get(reserva.id_recurso) || null,
       turno: reserva.id_turno != null ? turnos.get(reserva.id_turno) ?? null : null,
@@ -311,6 +320,8 @@ export async function cambiarEstadoReserva(
     hora_fin,
     duracion_minutos,
     costo_reserva,
+    precio_total,
+    id_turno,
     id_voucher,
     estado_reserva
   `)
@@ -328,6 +339,11 @@ if (!reservaAntes) {
 }
 
   estadoAnterior = reservaAntes.estado_reserva;
+
+  // La pantalla puede estar desactualizada: el cliente pudo haber pagado recién.
+  if (opciones.liberarSenada && !estaSenada(reservaAntes, await totalAprobado(supabase, id))) {
+    throw new Error('La reserva ya no tiene saldo pendiente.');
+  }
 
   // Aprobar una reserva cancelada (pago tardío): solo ADMIN/GERENCIA, con pago
   // aprobado y revalidando que el horario siga libre.
@@ -401,7 +417,7 @@ if (!reservaAntes) {
       id_recurso: reservaAntes.id_recurso,
       fecha_reserva: reservaAntes.fecha_reserva,
       hora_inicio: reservaAntes.hora_inicio,
-      motivo: 'accion_manual',
+      motivo: opciones.liberarSenada ? 'saldo_impago' : 'accion_manual',
     },
   });
 
@@ -1378,11 +1394,13 @@ export async function obtenerPermisosReservas() {
   const puedeEliminar = await tienePermisoUsuario('reservas.eliminar');
   const puedeCancelar = await tienePermisoUsuario('reservas.cancelar');
   const puedeReasignar = await puedeReasignarReservas();
+  const puedeCobrarSaldo = await tienePermisoUsuario('pagos.confirmar');
 
   return {
     puedeEliminar,
     puedeCancelar,
     puedeReasignar,
+    puedeCobrarSaldo,
   };
 }
 
@@ -2071,9 +2089,10 @@ async function crearReservaTurnoInterna(datos: NuevaReservaTurnoInput): Promise<
       },
     });
 
+    const creada = await aplicarCobroTotal(supabase, resultado, datos.fecha_reserva);
     revalidatePath('/reservas');
 
-    return resultado as ReservaTurnoCreada;
+    return creada as ReservaTurnoCreada;
   } catch (error) {
     await logSystemEvent({
       level: 'error',

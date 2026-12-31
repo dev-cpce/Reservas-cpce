@@ -346,6 +346,25 @@ export async function GET(request: NextRequest) {
     // 10. Formatear reservas
     // ========================================================
 
+    // Pagos aprobados, para no mostrar como pendiente un saldo ya cobrado.
+    const { data: pagos, error: pagosError } = await supabase
+      .from('pago')
+      .select('id_reserva, monto')
+      .in('id_reserva', reservas.map((reserva) => reserva.id_reserva))
+      .eq('estado_pago', 'aprobado');
+
+    if (pagosError) {
+      return NextResponse.json<ApiResponse>(
+        { success: false, error: `Error al consultar los pagos: ${pagosError.message}` },
+        { status: 500 }
+      );
+    }
+
+    const pagadoPorReserva: Record<number, number> = {};
+    for (const pago of pagos ?? []) {
+      pagadoPorReserva[pago.id_reserva] = (pagadoPorReserva[pago.id_reserva] ?? 0) + Number(pago.monto);
+    }
+
     const reservasFormateadas = reservas.map(
       (reserva) => {
         const recursoInfo =
@@ -397,11 +416,12 @@ export async function GET(request: NextRequest) {
 
           costo_adicionales: reserva.costo_adicionales,
 
-          // costo = lo cobrado online (seña o total); saldo = lo que se abona en el predio.
+          // costo = lo que se cobra al reservar (seña o total); saldo = lo que todavía falta pagar.
           precio_total: reserva.precio_total ?? reserva.costo_reserva,
 
           saldo: Math.max(
-            Number(reserva.precio_total ?? reserva.costo_reserva) - Number(reserva.costo_reserva),
+            Number(reserva.precio_total ?? reserva.costo_reserva) -
+              Math.max(Number(reserva.costo_reserva), pagadoPorReserva[reserva.id_reserva] ?? 0),
             0
           ),
 
