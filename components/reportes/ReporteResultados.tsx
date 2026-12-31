@@ -20,6 +20,8 @@ export default function ReporteResultados({ reporte }: ReporteResultadosProps) {
     ingresosPorEstadoPago,
     ingresosPorRecurso,
     detallePagosAprobados,
+    ingresosPorConcepto,
+    senasYSaldos,
     cancelaciones,
     bloqueos,
     ocupacion,
@@ -91,6 +93,37 @@ export default function ReporteResultados({ reporte }: ReporteResultadosProps) {
 
       {/* 5. Ingresos */}
       <h2 className="text-xl font-bold text-gray-900 mb-3">Ingresos</h2>
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
+        {([
+          ['Señas', ingresosPorConcepto.sena],
+          ['Saldos', ingresosPorConcepto.saldo],
+          ['Pagos completos', ingresosPorConcepto.completo],
+        ] as const).map(([titulo, monto]) => (
+          <StatCard
+            key={titulo}
+            title={titulo}
+            value={`$${monto.toLocaleString()}`}
+            description="Cobrado en el período"
+            icon={<CurrencyDollarIcon className="h-6 w-6" />}
+          />
+        ))}
+      </div>
+      <TablaSeccionReporte
+        titulo="Señas y Saldos por Reserva"
+        descripcion="Reservas que cobraron seña o saldo en el período. Sus importes incluyen pagos de cualquier fecha."
+        columnas={['Reserva', 'Fecha de Reserva', 'Recurso', 'Cliente', 'Estado', 'Total', 'Seña', 'Saldo Pagado', 'Pendiente']}
+        filas={senasYSaldos.map((s) => [
+          `#${s.id_reserva}`,
+          s.fecha_reserva.split('-').reverse().join('-'),
+          s.recurso_nombre,
+          s.cliente_nombre,
+          s.estado_reserva,
+          `$${s.total.toLocaleString()}`,
+          `$${s.sena.toLocaleString()}`,
+          `$${s.saldo.toLocaleString()}`,
+          s.pendiente == null ? 'No se cobra' : `$${s.pendiente.toLocaleString()}`
+        ])}
+      />
       <TablaSeccionReporte
         titulo="Ingresos por Estado de Pago"
         descripcion="Pagos impactados en el período (según la fecha del pago, no la fecha de uso del recurso)."
@@ -105,7 +138,7 @@ export default function ReporteResultados({ reporte }: ReporteResultadosProps) {
       <TablaSeccionReporte
         titulo="Pagos Aprobados y Reservas"
         descripcion="Pagos aprobados del período con su reserva y cliente asociados."
-        columnas={['N° Pago', 'ID Mercado Pago', 'Fecha de Pago', 'Reserva', 'Fecha de Reserva', 'Horario', 'Recurso', 'Cliente', 'Monto', 'Estado de Reserva']}
+        columnas={['N° Pago', 'ID Mercado Pago', 'Fecha de Pago', 'Reserva', 'Fecha de Reserva', 'Horario', 'Recurso', 'Cliente', 'Tipo', 'Monto', 'Estado de Reserva']}
         filas={detallePagosAprobados.map((p) => [
           p.id_pago,
           p.mp_id || '-',
@@ -115,6 +148,7 @@ export default function ReporteResultados({ reporte }: ReporteResultadosProps) {
           `${p.hora_inicio} - ${p.hora_fin}`,
           p.recurso_nombre,
           p.cliente_nombre,
+          p.tipo,
           `$${p.monto.toLocaleString()}`,
           p.estado_reserva
         ])}

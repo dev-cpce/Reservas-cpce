@@ -9,6 +9,7 @@ export interface Pago {
   estado_pago: 'aprobado' | 'pendiente' | 'cancelado' | 'desconocido';
   mp_id?: string | null;
   fecha_pago: string;
+  concepto?: 'sena' | 'saldo' | 'total' | null;
   // Calculado por GET /api/pagos: pago aprobado sobre una reserva cancelada.
   reserva_cancelada?: boolean;
 }

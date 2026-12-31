@@ -160,7 +160,7 @@ export async function POST(request: NextRequest) {
 
     if (tipoPayload === 'recordatorio_disponibilidad') {
       actualizacionConversacion.recordatorio_disponibilidad_enviado_at = ahora;
-    } else if (tipoPayload !== 'disponibilidad') {
+    } else if (tipoPayload !== 'disponibilidad' && tipoPayload !== 'disponibilidad_turno') {
       actualizacionConversacion.recordatorio_disponibilidad_enviado_at = null;
     }
 

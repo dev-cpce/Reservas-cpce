@@ -64,8 +64,17 @@ export async function GET(request: NextRequest) {
 
     const supabase = getSupabaseClient();
 
+    // ?turnos=1 suma salones y quinchos (60 minutos sin respuesta, salvo minutos_turno).
+    const minutosTurno = Number(searchParams.get('minutos_turno') ?? 60);
+    const turnos =
+      searchParams.get('turnos') === '1' &&
+      Number.isFinite(minutosTurno) && minutosTurno > 0 && minutosTurno <= MINUTOS_MAX
+        ? { p_incluir_turnos: true, p_minutos_turno: minutosTurno }
+        : {};
+
     const { data, error } = await supabase.rpc('obtener_recordatorios_disponibilidad', {
       p_minutos: minutos,
+      ...turnos,
     });
 
     if (error) {
@@ -87,6 +96,8 @@ export async function GET(request: NextRequest) {
       chat_id: fila.chat_id,
       fecha: fila.fecha,
       ultimo_mensaje_bot_at: fila.ultimo_mensaje_bot_at,
+      tipo: fila.tipo,
+      categoria: fila.categoria,
     }));
 
     return jsonResponse<RecordatoriosDisponibilidadResponse>(200, {

@@ -296,9 +296,63 @@ async function resolverIdTurno(
 // ---------------------------------------------------------------------------
 // Disponibilidad por turno (solo lectura)
 // ---------------------------------------------------------------------------
+// Días (MM-DD) en que el predio permanece cerrado: no se ofrecen como alternativa.
+// Deben coincidir con los que informa el asistente de WhatsApp.
+const DIAS_CERRADOS = ['12-24', '12-25', '12-31', '01-01'];
+
+interface TurnoDisponibilidad {
+  disponible?: boolean;
+  [clave: string]: unknown;
+}
+
+function hoyArgentina(): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' }).format(new Date());
+}
+
+function sumarDias(fecha: string, dias: number): string {
+  const d = new Date(`${fecha}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + dias);
+  return d.toISOString().slice(0, 10);
+}
+
+// Turnos libres por día de la semana (lunes a domingo) de la fecha pedida, sin fechas
+// pasadas ni días cerrados. `omitir` excluye la fecha pedida cuando ya se sabe que está completa. La disponibilidad de cada día la decide la base,
+// incluida la regla de una reserva por unidad y por día.
+async function consultarSemana(
+  supabase: SupabaseClient,
+  categoria: string,
+  fecha: string,
+  idCliente: number | null,
+  hoy: string,
+  omitir?: string
+) {
+  const diaSemana = new Date(`${fecha}T00:00:00Z`).getUTCDay(); // 0 = domingo
+  const lunes = sumarDias(fecha, -((diaSemana + 6) % 7));
+  const candidatas = Array.from({ length: 7 }, (_, i) => sumarDias(lunes, i)).filter(
+    (f) => f !== omitir && f >= hoy && !DIAS_CERRADOS.includes(f.slice(5))
+  );
+
+  const dias = await Promise.all(
+    candidatas.map(async (f) => {
+      const { data, error } = await supabase.rpc('consultar_disponibilidad_turnos', {
+        p_categoria: categoria,
+        p_fecha: f,
+        p_id_cliente: idCliente,
+      });
+      const resultado = data as ResultadoRpc | null;
+      if (error || !resultado?.success) return null;
+      const turnos = ((resultado.turnos ?? []) as TurnoDisponibilidad[]).filter((t) => t.disponible);
+      return turnos.length > 0 ? { fecha: f, turnos } : null;
+    })
+  );
+
+  return { desde: lunes, hasta: sumarDias(lunes, 6), dias: dias.filter((d) => d !== null) };
+}
+
 export async function consultarDisponibilidadTurnosExterna(
   supabase: SupabaseClient,
-  params: { categoria: unknown; fecha: unknown; chatId?: unknown }
+  params: { categoria: unknown; fecha: unknown; chatId?: unknown; semanaCompleta?: boolean },
+  hoy: string = hoyArgentina()
 ): Promise<RespuestaHandler> {
   const categoria = normalizarCategoria(params.categoria);
   if (!categoria) return fallo(400, 'categoria no es válida.');
@@ -332,9 +386,23 @@ export async function consultarDisponibilidadTurnosExterna(
 
   const { success: _success, ...datos } = resultado;
   void _success;
+
+  // Se agrega la semana si la pidieron o si el día pedido no tiene ningún turno libre.
+  const turnos = (datos.turnos ?? []) as TurnoDisponibilidad[];
+  const diaCompleto = turnos.length > 0 && !turnos.some((t) => t.disponible);
+  const semana = params.semanaCompleta
+    ? await consultarSemana(supabase, categoria, params.fecha, idCliente, hoy)
+    : diaCompleto
+      ? await consultarSemana(supabase, categoria, params.fecha, idCliente, hoy, params.fecha)
+      : undefined;
+
   return {
     status: 200,
-    body: { success: true, data: datos, message: `Disponibilidad de ${categoria} para el ${params.fecha}` },
+    body: {
+      success: true,
+      data: semana ? { ...datos, semana, semana_completa: params.semanaCompleta === true } : datos,
+      message: `Disponibilidad de ${categoria} para el ${params.fecha}`,
+    },
   };
 }
 

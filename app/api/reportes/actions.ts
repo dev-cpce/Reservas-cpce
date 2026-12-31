@@ -4,6 +4,7 @@ import { createServerComponentClient } from '@supabase/auth-helpers-nextjs';
 import { cookies } from 'next/headers';
 import { horaAMinutos, calcularDuracionEnMinutos } from '@/lib/recursoDisponibilidad';
 import { tienePermisoUsuario } from '@/lib/auth/tienePermisoUsuario';
+import { etiquetaConcepto, importesSenaSaldo, totalesPorConcepto } from '@/lib/reportes-pagos';
 
 import type {
   FiltrosReporte,
@@ -175,7 +176,7 @@ export async function obtenerReporteCompleto(
     supabase
       .from('pago')
       .select(
-        'id_pago, id_reserva, monto, estado_pago, fecha_pago, mp_id'
+        'id_pago, id_reserva, monto, estado_pago, fecha_pago, mp_id, concepto'
       )
       .gte('fecha_pago', ventanaDesde)
       .lte('fecha_pago', ventanaHasta),
@@ -687,10 +688,79 @@ export async function obtenerReporteCompleto(
           ? `${cliente.nombre} ${cliente.apellido}`.trim()
           : '-',
         estado_reserva: info.estado_reserva,
+        tipo: etiquetaConcepto(p.concepto),
         monto: p.monto || 0
       };
     })
     .sort((a, b) => a.id_pago - b.id_pago);
+
+  // Señas y saldos: una fila por reserva que cobró alguno de los dos en el período.
+  const ingresosPorConcepto = totalesPorConcepto(pagosAprobados);
+
+  const idsConSena = Array.from(
+    new Set(
+      pagosAprobados
+        .filter(p => p.concepto === 'sena' || p.concepto === 'saldo')
+        .map(p => p.id_reserva)
+    )
+  );
+
+  let senasYSaldos: ReporteCompleto['senasYSaldos'] = [];
+
+  if (idsConSena.length > 0) {
+    const [
+      { data: preciosData, error: errorPrecios },
+      { data: pagosReservaData, error: errorPagosReserva }
+    ] = await Promise.all([
+      supabase
+        .from('reserva')
+        .select('id_reserva, precio_total')
+        .in('id_reserva', idsConSena),
+      supabase
+        .from('pago')
+        .select('id_reserva, concepto, monto')
+        .eq('estado_pago', 'aprobado')
+        .in('id_reserva', idsConSena)
+    ]);
+
+    const errorSenas = errorPrecios || errorPagosReserva;
+    if (errorSenas) {
+      throw new Error(
+        `Error al obtener señas y saldos para el reporte: ${errorSenas.message}`
+      );
+    }
+
+    const precios = new Map(
+      (preciosData || []).map(r => [r.id_reserva, r.precio_total])
+    );
+
+    senasYSaldos = idsConSena
+      .map(id => {
+        const info = infoReservaPago.get(id)!;
+        const cliente = clienteMap.get(info.id_cliente);
+
+        return {
+          id_reserva: id,
+          fecha_reserva: info.fecha_reserva,
+          recurso_nombre:
+            recursoMap.get(info.id_recurso)?.nombre ||
+            `Recurso ${info.id_recurso}`,
+          cliente_nombre: cliente
+            ? `${cliente.nombre} ${cliente.apellido}`.trim()
+            : '-',
+          estado_reserva: info.estado_reserva,
+          ...importesSenaSaldo(
+            {
+              id_reserva: id,
+              estado_reserva: info.estado_reserva,
+              precio_total: precios.get(id) ?? null
+            },
+            pagosReservaData || []
+          )
+        };
+      })
+      .sort((a, b) => a.fecha_reserva.localeCompare(b.fecha_reserva));
+  }
 
   const ingresosPorRecurso =
     Array.from(
@@ -1045,6 +1115,8 @@ export async function obtenerReporteCompleto(
     ingresosPorEstadoPago,
     ingresosPorRecurso,
     detallePagosAprobados,
+    ingresosPorConcepto,
+    senasYSaldos,
     cancelaciones,
     bloqueos,
     ocupacion,

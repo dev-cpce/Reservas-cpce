@@ -35,6 +35,20 @@ export default function MensajesPage() {
     };
   }, []);
 
+  // Desde Reservas se llega con ?cliente=ID para abrir su conversación.
+  const [abrirCliente, setAbrirCliente] = useState<number | null>(null);
+
+  useEffect(() => {
+    setAbrirCliente(Number(new URLSearchParams(window.location.search).get('cliente')) || null);
+  }, []);
+
+  useEffect(() => {
+    if (abrirCliente == null || loading) return;
+    const conversacion = conversaciones.find((c) => c.cliente?.id_cliente === abrirCliente);
+    if (conversacion) setConversacionSeleccionada(conversacion.id);
+    setAbrirCliente(null);
+  }, [abrirCliente, loading, conversaciones]);
+
   const handleSeleccionar = useCallback((id: number) => {
     setConversacionSeleccionada(id);
   }, []);

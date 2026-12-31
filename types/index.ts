@@ -103,6 +103,11 @@ export interface Reserva {
     adicionales?: { codigo: string; nombre: string; cantidad: number; subtotal: number }[];
     fecha_expiracion_pago?: string | null;
     tiene_pago_aprobado?: boolean;
+    monto_pagado?: number;
+    saldo_pendiente?: number;
+    // Confirmada que todavía debe saldo (salones).
+    senada?: boolean;
+    recordatorio_saldo_enviado_at?: string | null;
 
     costo_total?: number;
     observaciones?: string;
@@ -114,6 +119,7 @@ export interface Reserva {
 export interface Pago {
     id_pago: number;
     id_reserva: number;
+    concepto?: 'sena' | 'saldo' | 'total' | null;
     monto: number;
     estado_pago: 'aprobado' | 'pendiente' | 'cancelado' | 'desconocido';
     mp_id?: string | null;
@@ -146,6 +152,8 @@ export interface OpcionesCancelacionReserva {
     // Solo reservas con voucher: true = el turno cuenta como usado y no devuelve el cupo.
     consumirCupoVoucher?: boolean;
     motivo?: string;
+    // Liberar una señada impaga: se vuelve a verificar que el saldo siga pendiente.
+    liberarSenada?: boolean;
 }
 
 

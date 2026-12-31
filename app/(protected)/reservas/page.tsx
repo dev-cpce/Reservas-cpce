@@ -16,7 +16,7 @@ import ReservasList from '@/components/reservas/ReservasList';
 import notifications from '@/lib/notifications';
 import CobroModal from '@/components/reservas/CobroModal';
 import type { MedioCobro } from '@/components/reservas/FormaCobro';
-import { generarLinkPago, registrarPagoEfectivo } from '@/app/api/reservas/cobro';
+import { generarLinkPago, registrarPagoEfectivo, registrarSaldoEfectivo } from '@/app/api/reservas/cobro';
 import { useRealtimeReservas } from '@/lib/useRealtime';
 
 // Importar las acciones del servidor
@@ -48,6 +48,7 @@ export default function ReservasPage() {
     puedeEliminar: false,
     puedeCancelar: false,
     puedeReasignar: false,
+    puedeCobrarSaldo: false,
   });
 
   // Cargar datos al inicio
@@ -84,6 +85,7 @@ export default function ReservasPage() {
             puedeEliminar: false,
             puedeCancelar: false,
             puedeReasignar: false,
+            puedeCobrarSaldo: false,
           };
         }),
       ]);
@@ -131,6 +133,24 @@ export default function ReservasPage() {
     } catch {
       setErrorMessage(`Reserva #${idReserva}: no se pudo procesar el cobro. Revisala en la lista.`);
     }
+    setReservas(await obtenerReservas());
+  };
+
+  const cobrarSaldo = async (idReserva: number, saldo: number) => {
+    if (!window.confirm(`¿Registrar el cobro en efectivo del saldo de $${saldo.toFixed(2)} de la reserva #${idReserva}?`)) return;
+    try {
+      setErrorMessage('');
+      const resultado = await registrarSaldoEfectivo(idReserva);
+      if (resultado.ok) {
+        notifications.success(`Reserva #${idReserva}: saldo registrado.`);
+      } else {
+        setErrorMessage(`Reserva #${idReserva}: ${resultado.message}`);
+        notifications.error('No se registró el saldo');
+      }
+    } catch {
+      setErrorMessage(`Reserva #${idReserva}: no se pudo registrar el saldo. Revisala en la lista.`);
+    }
+    // El pago no modifica la reserva, así que el tiempo real no refresca solo.
     setReservas(await obtenerReservas());
   };
 
@@ -250,6 +270,8 @@ export default function ReservasPage() {
         />
       ) : (
         <ReservasList
+          onCobrarSaldo={cobrarSaldo}
+          puedeCobrarSaldo={permisosReservas.puedeCobrarSaldo}
           reservas={reservas}
           onLinkPago={(id) => cobrarReserva(id, 'link')}
 
@@ -290,8 +312,11 @@ export default function ReservasPage() {
               setReservas(nuevasReservas);
 
             } catch {
+              setReservas(await obtenerReservas());
               setErrorMessage(
-                'Error al cambiar el estado de la reserva'
+                opciones?.liberarSenada
+                  ? `No se pudo liberar la reserva #${id}. Revisá en la lista si ya se pagó el saldo.`
+                  : 'Error al cambiar el estado de la reserva'
               );
 
               notifications.error(

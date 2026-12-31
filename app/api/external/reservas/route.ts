@@ -8,6 +8,8 @@ import {
   crearReservaTurnoExterna,
   esSolicitudPorTurno,
 } from '@/lib/externo/turnos';
+import { clienteParaCambio, evaluarCambio } from '@/lib/externo/cambio';
+import { aplicarCobroTotal } from '@/lib/cobroServidor';
 
 function getSupabaseClient() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -35,6 +37,8 @@ interface CrearReservaExternalRequest {
   hora_inicio: string;
   duracion_minutos: 90 | 120;
   codigo_voucher?: string | null;
+  // Cambio de horario confirmado: reserva pendiente que se reemplaza.
+  reemplaza_id?: number | string | null;
 }
 
 interface ActualizarReservaExternalRequest {
@@ -239,6 +243,20 @@ export async function GET(request: NextRequest) {
       adicionales = adicionalesData ?? [];
     }
 
+    const { data: pagosAprobados, error: pagosError } = await supabase
+      .from('pago')
+      .select('monto')
+      .eq('id_reserva', idReserva)
+      .eq('estado_pago', 'aprobado');
+
+    if (pagosError) {
+      return jsonResponse(500, {
+        success: false,
+        error: `Error al buscar los pagos de la reserva: ${pagosError.message}`,
+      });
+    }
+    const pagado = (pagosAprobados ?? []).reduce((suma, p) => suma + Number(p.monto), 0);
+
     // --------------------------------------------------------
     // 5. Respuesta
     // --------------------------------------------------------
@@ -247,9 +265,10 @@ export async function GET(request: NextRequest) {
       success: true,
       data: {
         ...reserva,
-        // costo_reserva = lo cobrado online (seña o total); saldo = lo que se abona en el predio.
+        // costo_reserva = pago inicial (seña o total); saldo = lo que todavía falta cobrar.
         saldo: Math.max(
-          Number(reserva.precio_total ?? reserva.costo_reserva) - Number(reserva.costo_reserva),
+          Number(reserva.precio_total ?? reserva.costo_reserva) -
+            Math.max(Number(reserva.costo_reserva), pagado),
           0
         ),
         turno,
@@ -295,6 +314,27 @@ export async function GET(request: NextRequest) {
 // POST — Crear reserva desde n8n
 // ============================================================
 
+// Un cambio responde igual que un alta, más el número de la reserva reemplazada.
+// Si no se pudo hacer, el cliente tiene que saber que la anterior sigue en pie.
+function responderCambio(status: number, payload: ApiResponse, reemplazaId: number) {
+  if (!reemplazaId) return jsonResponse(status, payload);
+  const data = (payload.data ?? {}) as Record<string, unknown>;
+  return NextResponse.json(
+    {
+      ...payload,
+      data: payload.success
+        ? { ...data, reemplazada: reemplazaId }
+        : {
+            ...data,
+            // Código propio: el workflow no debe tratarlo como un alta sin lugar.
+            error_code: 'CAMBIO_FALLIDO',
+            mensaje_cliente: 'No pude hacer el cambio 😔 Si tu reserva anterior seguía pendiente, se mantiene igual y podés pagarla con el enlace que te envié.',
+          },
+    },
+    { status }
+  );
+}
+
 export async function POST(request: NextRequest) {
   const requestId = `EXT-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
   try {
@@ -313,19 +353,49 @@ export async function POST(request: NextRequest) {
     }
 
     const body: CrearReservaExternalRequest = await request.json();
+    const reemplazaId = Number(body.reemplaza_id) || 0;
+
+    // Si el pedido se pisa con una reserva del mismo cliente, se le pregunta antes.
+    if (!reemplazaId) {
+      const cambio = await evaluarCambio(
+        getSupabaseClient(),
+        body as unknown as Record<string, unknown>,
+        body.hora_inicio && body.duracion_minutos
+          ? calcularHoraFin(body.hora_inicio, body.duracion_minutos)
+          : null
+      );
+      if (cambio) return jsonResponse(cambio.status, cambio.body);
+    }
+
+    const supabaseAlta = () =>
+      reemplazaId ? clienteParaCambio(getSupabaseClient(), reemplazaId) : getSupabaseClient();
 
     // Salón Grande / Salón Chico / Quinchos: reserva por turno. Toda la validación
     // definitiva (acceso de socios, exclusividad diaria, asignación de unidad e
     // importes) ocurre en la función crear_reserva_turno de Supabase.
     if (esSolicitudPorTurno(body)) {
       const resultadoTurno = await crearReservaTurnoExterna(
-        getSupabaseClient(),
+        supabaseAlta(),
         body as unknown as Record<string, unknown>,
         async (evento) => {
           await logSystemEvent({ ...evento, source: 'reservas-external', requestId });
         }
       );
-      return jsonResponse(resultadoTurno.status, resultadoTurno.body);
+      const creada = resultadoTurno.body;
+      if (creada.success) {
+        const datos = creada.data as Parameters<typeof aplicarCobroTotal>[1] & {
+          fecha_reserva: string;
+          turno: { hora_inicio: string };
+          monto_a_pagar: unknown;
+        };
+        const ajustada = await aplicarCobroTotal(
+          getSupabaseClient(),
+          { ...datos, hora_inicio: datos.turno.hora_inicio },
+          datos.fecha_reserva
+        );
+        creada.data = { ...ajustada, monto_a_pagar: ajustada.costo_reserva ?? datos.monto_a_pagar };
+      }
+      return responderCambio(resultadoTurno.status, creada, reemplazaId);
     }
 
     // --------------------------------------------------------
@@ -365,7 +435,7 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    const supabase = getSupabaseClient();
+    const supabase = supabaseAlta();
 
     // --------------------------------------------------------
     // 2. Buscar cliente por chat_id
@@ -468,7 +538,7 @@ export async function POST(request: NextRequest) {
     // --------------------------------------------------------
 
     const codigoVoucher =
-      typeof body.codigo_voucher === 'string'
+      !reemplazaId && typeof body.codigo_voucher === 'string'
         ? body.codigo_voucher.trim()
         : '';
 
@@ -561,13 +631,13 @@ export async function POST(request: NextRequest) {
         },
       });
 
-      return jsonResponse(status, {
+      return responderCambio(status, {
         success: false,
         error:
           resultadoRpc?.message ||
           'No fue posible crear la reserva.',
         data: resultadoRpc,
-      });
+      }, reemplazaId);
     }
 
     const idReserva = resultadoRpc.id_reserva;
@@ -635,7 +705,7 @@ export async function POST(request: NextRequest) {
     // 7. Respuesta para n8n
     // --------------------------------------------------------
 
-    return jsonResponse(200, {
+    return responderCambio(200, {
       success: true,
       data: {
         ...reserva,
@@ -670,7 +740,7 @@ export async function POST(request: NextRequest) {
         ? `Reserva creada exitosamente para ${cliente.nombre} ${cliente.apellido}. ` +
           `Tiene 10 minutos para completar el pago.`
         : `Reserva confirmada para ${cliente.nombre} ${cliente.apellido}. No requiere pago.`,
-    });
+    }, reemplazaId);
     } catch (e) {
       await logSystemEvent({
         level: 'error',

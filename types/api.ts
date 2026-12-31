@@ -133,6 +133,8 @@ export interface CrearPagoRequest {
   monto: number;
   estado_pago: 'aprobado' | 'pendiente' | 'cancelado' | 'desconocido';
   mp_id?: string;
+  // Solo se envía al cobrar el saldo de una seña.
+  concepto?: 'sena' | 'saldo' | 'total';
 }
 
 export interface ActualizarPagoRequest {
@@ -181,6 +183,9 @@ export interface RecordatorioDisponibilidad {
   chat_id: string;
   fecha: string | null;
   ultimo_mensaje_bot_at: string;
+  // disponibilidad (Pádel) o disponibilidad_turno (salones y quinchos).
+  tipo?: string | null;
+  categoria?: string | null;
 }
 
 export interface RecordatoriosDisponibilidadResponse {
