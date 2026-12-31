@@ -46,7 +46,7 @@ async function cargarRelacionesReservas(
   reservas: Array<{ id_cliente: number; id_recurso?: number | null }>
 ) {
   const clientes = new Map<number, { nombre: string; apellido: string | null }>();
-  const recursos = new Map<number, { nombre: string }>();
+  const recursos = new Map<number, { nombre: string; tipo_recurso: string | null; deporte: string | null }>();
 
   // id_recurso puede ser NULL (Number(null) === 0 es finito, por eso se
   // excluyen null/undefined explícitamente en vez de confiar solo en Number.isFinite).
@@ -72,12 +72,14 @@ async function cargarRelacionesReservas(
   if (idsRecurso.length > 0) {
     const { data } = await supabase
       .from('recurso')
-      .select('id_recurso, nombre')
+      .select('id_recurso, nombre, tipo_recurso, deporte')
       .in('id_recurso', idsRecurso);
 
     data?.forEach(recurso => {
       recursos.set(recurso.id_recurso, {
-        nombre: recurso.nombre
+        nombre: recurso.nombre,
+        tipo_recurso: recurso.tipo_recurso,
+        deporte: recurso.deporte
       });
     });
   }
